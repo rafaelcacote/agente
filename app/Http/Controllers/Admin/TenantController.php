@@ -6,7 +6,11 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreTenantRequest;
 use App\Http\Requests\Admin\UpdateTenantRequest;
 use App\Models\Tenant;
+use App\Models\User;
+use App\Support\CatalogBaseUrl;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class TenantController extends Controller
@@ -38,10 +42,11 @@ class TenantController extends Controller
     public function edit(Tenant $tenant): View
     {
         return view('admin.tenants.edit', [
-            'tenant'           => $tenant,
-            'allowedOrigins'   => $tenant->allowedOriginsAsText(),
-            'embedSnippet'     => $tenant->buildEmbedSnippet(),
-            'newApiKey'        => session('new_api_key'),
+            'tenant' => $tenant,
+            'portalUser' => $tenant->users()->first(),
+            'allowedOrigins' => $tenant->allowedOriginsAsText(),
+            'embedSnippet' => $tenant->buildEmbedSnippet(),
+            'newApiKey' => session('new_api_key'),
         ]);
     }
 
@@ -67,6 +72,43 @@ class TenantController extends Controller
             ->with('success', 'Tenant excluído.');
     }
 
+    public function savePortalUser(Request $request, Tenant $tenant): RedirectResponse
+    {
+        $existing = $tenant->users()->first();
+
+        $data = $request->validate([
+            'portal_name' => ['required', 'string', 'max:150'],
+            'portal_email' => [
+                'required',
+                'email',
+                'max:255',
+                Rule::unique('users', 'email')->ignore($existing?->id),
+            ],
+            'portal_password' => [$existing ? 'nullable' : 'required', 'string', 'min:8', 'max:255'],
+        ]);
+
+        if ($existing instanceof User) {
+            $existing->name = $data['portal_name'];
+            $existing->email = $data['portal_email'];
+
+            if (filled($data['portal_password'] ?? null)) {
+                $existing->password = $data['portal_password'];
+            }
+
+            $existing->save();
+        } else {
+            $tenant->users()->create([
+                'name' => $data['portal_name'],
+                'email' => $data['portal_email'],
+                'password' => $data['portal_password'],
+            ]);
+        }
+
+        return redirect()
+            ->route('admin.tenants.edit', $tenant)
+            ->with('success', 'Acesso do cliente salvo. O login fica em /portal/login.');
+    }
+
     public function rotateApiKey(Tenant $tenant): RedirectResponse
     {
         $plainKey = $tenant->assignApiKey();
@@ -80,7 +122,7 @@ class TenantController extends Controller
     public function revokeApiKey(Tenant $tenant): RedirectResponse
     {
         $tenant->forceFill([
-            'api_key_hash'   => null,
+            'api_key_hash' => null,
             'api_key_prefix' => null,
         ])->save();
 
@@ -104,12 +146,26 @@ class TenantController extends Controller
             $settings['widget_greeting'] = $request->input('widget_greeting');
         }
 
+        if ($request->filled('monthly_token_quota')) {
+            $settings['monthly_token_quota'] = (int) $request->input('monthly_token_quota');
+        } else {
+            unset($settings['monthly_token_quota']);
+        }
+
+        $catalogBaseUrl = CatalogBaseUrl::normalize($request->input('catalog_base_url'));
+
+        if ($catalogBaseUrl === null) {
+            unset($settings['catalog_base_url']);
+        } else {
+            $settings['catalog_base_url'] = $catalogBaseUrl;
+        }
+
         return [
-            'name'          => $request->string('name')->trim()->value(),
-            'slug'          => $request->string('slug')->trim()->value(),
-            'is_active'     => $request->boolean('is_active'),
+            'name' => $request->string('name')->trim()->value(),
+            'slug' => $request->string('slug')->trim()->value(),
+            'is_active' => $request->boolean('is_active'),
             'system_prompt' => $request->input('system_prompt'),
-            'settings'      => $settings,
+            'settings' => $settings,
         ];
     }
 }

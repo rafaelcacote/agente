@@ -37,7 +37,7 @@ Documento de planejamento, **status atual** e próximos passos do projeto.
 1. **MVP funcional em máquina local** — dá para cadastrar tenants, gerar API Key, testar widget e conversas **sem produção**.
 2. **Correção de bug no chat** (10/06/2026): histórico enviado à OpenAI vinha em ordem errada (`getContextMessages` conflitava com `orderBy` do relacionamento). Corrigido em `Conversation.php` + `lockForUpdate` no `ChatService`.
 3. **Correção no admin** (10/06/2026): paginação usava view inexistente `pagination::simple-default` → trocado para `->links()` padrão do Laravel.
-4. **Pendente para produção**: Fase 5 (deploy, PostgreSQL/MySQL, CI, `.env.production`, backups).
+4. **Próximo trabalho**: as cinco fases abaixo. A antiga Fase 5 (deploy) virou a Fase 3 deste plano. A Fase 6 antiga (streaming, fila, WhatsApp) continua depois, fora deste ciclo.
 
 ### Problemas conhecidos / atenção local
 
@@ -45,8 +45,74 @@ Documento de planejamento, **status atual** e próximos passos do projeto.
 |------|----------|
 | Conversas antigas no admin | Mensagens gravadas **antes** do fix de contexto podem ter respostas repetidas — use **nova conversa** (↺ no widget) para testar |
 | Testes PHPUnit | Ambiente precisa de extensão `pdo_sqlite` no PHP CLI; alguns testes podem falhar sem ela |
-| `CHAT_REQUIRE_API_KEY` | Em local pode ficar `false`; tenant com API Key ainda exige chave no widget |
+| `CHAT_REQUIRE_API_KEY` | Local pode ficar `false`. Com `APP_ENV=production` a chave é obrigatória |
 | Rotas `/chat/test` e `/widget/demo` | Bloqueadas quando `APP_ENV=production` |
+| FAQ global no `ChatService` | Removido na Fase 1. O fallback em `config/openai.php` também não traz mais o FAQ de uma empresa |
+
+---
+
+## Plano de implementação (nov/2026)
+
+Objetivo deste ciclo: o painel gerencia um agente por site de cliente, cada um responde só com o próprio prompt, e o widget pode ser carregado de uma URL pública.
+
+Cada fase termina com o critério da coluna "Pronto quando". Só começa a seguinte com a anterior fechada.
+
+| Fase | Nome | Pronto quando |
+|------|------|----------------|
+| 1 | Resposta exclusiva do cliente | Concluída. Dois tenants enviam o próprio prompt; não há mais resposta fixa compartilhada |
+| 2 | API fechada | Concluída. Em produção a chave é obrigatória; sem `X-Agent-Key` a API responde 401 |
+| 3 | Serviço publicável | Código pronto. Falta escolher domínio e servidor para a URL pública |
+| 4 | Uso por cliente | Concluída. O admin vê o mês por tenant, e a cota atingida não chama a OpenAI |
+| 5 | Portal do cliente | Concluída. Cada login vê só o próprio agente, em `/portal` |
+
+### Fase 1 — Resposta exclusiva do cliente ✅
+
+- [x] Removida a chamada e o método `getRuleBasedReply` em `app/Services/Chat/ChatService.php`.
+- [x] Teste de feature com a OpenAI mockada: "qual o prazo?" segue para o modelo com o `system_prompt` do tenant.
+- [x] Dois tenants com prompts diferentes não recebem a mesma frase pronta.
+- [x] O prompt padrão em `config/openai.php` não inclui mais o FAQ de uma empresa só.
+
+Não entra nesta fase uma base de conhecimento. O prompt do tenant continua sendo a instrução do agente. O tenant `default` já gravado no banco local mantém o prompt que foi salvo no seed; para mudar o demo, edite o prompt no `/admin`.
+
+### Fase 2 — API fechada ✅
+
+- [x] Em `config/chat.php`, `require_api_key` fica `true` quando `APP_ENV=production`, mesmo se `CHAT_REQUIRE_API_KEY=false`.
+- [x] O `.env` local continua `false` para o demo.
+- [x] Teste em `tests/Feature/ChatSecurityTest.php`: com a flag ligada, request sem chave recebe 401 mesmo se o tenant não tiver hash.
+- [x] `ValidateTenantOrigin` continua rejeitando origem fora da lista do tenant.
+- [x] O preflight de CORS passa a ser conferido com status 204, que é a resposta real da API.
+
+### Fase 3 — Serviço publicável
+
+O repositório está pronto para publicar. O domínio, o certificado e o servidor continuam por conta de quem for colocar no ar. O passo a passo está em `DEPLOY.md`.
+
+- [x] `.env.production.example` com HTTPS, `APP_DEBUG=false`, chave obrigatória e Postgres (MySQL documentado como alternativa).
+- [x] `DEPLOY.md` com migrate, cache, health check e backup.
+- [x] `/up` responde 500 quando o banco não executa `select 1`.
+- [x] SQLite permanece só no desenvolvimento e nos testes.
+- [x] CI em `.github/workflows/tests.yml` roda `php artisan test`.
+- [x] O snippet do admin continua usando `APP_URL`.
+
+Critério que ainda depende de vocês: uma página HTML fora desta máquina carrega `https://<domínio>/widget/agente.js` e recebe resposta.
+
+### Fase 4 — Uso por cliente ✅
+
+- [x] O dashboard mostra conversas, mensagens e tokens do mês, separados por tenant.
+- [x] Cota mensal opcional em `tenants.settings`, no formulário do tenant. Vazio significa sem limite.
+- [x] `ChatService` consulta o consumo do mês antes de chamar a OpenAI. Com a cota já atingida, responde erro e não chama a API.
+- [x] Tokens do mês anterior não entram na conta.
+
+### Fase 5 — Portal do cliente ✅
+
+- [x] Usuário ligado a um `tenant_id`. O admin cria esse acesso na edição do tenant.
+- [x] Rotas em `/portal`, separadas do `/admin`.
+- [x] O cliente edita prompt, saudação, cor e domínios, vê as próprias conversas e gera uma nova API key.
+- [x] Não lista outros tenants, não entra no dashboard interno e não altera a cota.
+- [x] Teste com dois usuários: cada um só alcança o próprio agente.
+
+### Fora deste ciclo
+
+Streaming, fila assíncrona, RAG, WhatsApp e function calling continuam na antiga Fase 6. Não bloqueiam o primeiro site.
 
 ---
 
@@ -62,6 +128,7 @@ cp .env.example .env   # se ainda não tiver
 php artisan key:generate
 php artisan migrate
 php artisan db:seed --class=TenantSeeder
+php artisan admin:create admin@agente.local "sua_senha"
 php artisan serve
 ```
 
@@ -69,9 +136,6 @@ php artisan serve
 
 ```env
 OPENAI_API_KEY=sk-...
-
-ADMIN_EMAIL=admin@agente.local
-ADMIN_PASSWORD=sua_senha
 
 DEFAULT_TENANT_API_KEY=ag_dev_local_change_in_production
 
@@ -81,7 +145,7 @@ CORS_ALLOWED_ORIGINS=http://localhost:8000,http://127.0.0.1:8000
 ### 3. Acessar o painel
 
 - URL: `http://127.0.0.1:8000/admin`
-- Login: `ADMIN_EMAIL` / `ADMIN_PASSWORD`
+- Login: usuário administrador criado com `php artisan admin:create`
 
 ### 4. Criar um tenant (cliente / agente)
 
@@ -165,7 +229,7 @@ O tenant `default` (seeder) é só para desenvolvimento/demo.
 
 ## Fase 4 — Painel administrativo ✅
 
-- [x] Login `/admin` (`ADMIN_EMAIL`, `ADMIN_PASSWORD`)
+- [x] Login `/admin` com usuário administrador na tabela `users`
 - [x] Dashboard, CRUD tenants, conversas, encerrar conversa
 - [x] Gerar/revogar API Key, snippet de embed
 - [x] Paginação corrigida (`->links()` padrão)
@@ -175,7 +239,9 @@ O tenant `default` (seeder) é só para desenvolvimento/demo.
 
 ---
 
-## Fase 5 — Produção, deploy e observabilidade ⏳ PRÓXIMA
+## Fase 5 — Produção, deploy e observabilidade
+
+Reorganizada no plano de nov/2026: o deploy é a Fase 3 de lá. O checklist abaixo permanece como referência.
 
 ### O que falta
 

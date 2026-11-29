@@ -31,6 +31,42 @@
 </div>
 
 <div class="card">
+    <h3>Uso deste mês por cliente</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Cliente</th>
+                <th>Conversas</th>
+                <th>Mensagens</th>
+                <th>Tokens</th>
+                <th>Cota</th>
+            </tr>
+        </thead>
+        <tbody>
+            @forelse($tenantUsage as $usage)
+                <tr>
+                    <td>{{ $usage['tenant']->name }}</td>
+                    <td>{{ $usage['conversations'] }}</td>
+                    <td>{{ $usage['messages'] }}</td>
+                    <td>{{ number_format($usage['tokens']) }}</td>
+                    <td>
+                        @if($usage['quota'] === null)
+                            Sem limite
+                        @else
+                            {{ number_format($usage['tokens']) }} / {{ number_format($usage['quota']) }}
+                        @endif
+                    </td>
+                </tr>
+            @empty
+                <tr>
+                    <td colspan="5">Nenhum cliente cadastrado.</td>
+                </tr>
+            @endforelse
+        </tbody>
+    </table>
+</div>
+
+<div class="card">
     <h3>Conversas recentes</h3>
     @if($recentConversations->isEmpty())
         <p style="color:#64748b;font-size:.9rem">Nenhuma conversa registrada ainda.</p>

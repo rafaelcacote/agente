@@ -26,6 +26,35 @@
 </div>
 
 <div class="card">
+    <h3>Acesso do cliente</h3>
+    <p style="font-size:.85rem;color:#64748b;margin-bottom:1rem">
+        Este login entra em <a href="{{ route('portal.login') }}">/portal/login</a> e só vê este agente. A cota mensal continua só no painel interno.
+    </p>
+    <form method="POST" action="{{ route('admin.tenants.portal-user', $tenant) }}">
+        @csrf
+        <div class="form-row">
+            <div class="form-group">
+                <label for="portal_name">Nome</label>
+                <input type="text" id="portal_name" name="portal_name" value="{{ old('portal_name', $portalUser->name ?? $tenant->name) }}" required>
+                @error('portal_name')<div class="error">{{ $message }}</div>@enderror
+            </div>
+            <div class="form-group">
+                <label for="portal_email">E-mail</label>
+                <input type="email" id="portal_email" name="portal_email" value="{{ old('portal_email', $portalUser->email ?? '') }}" required>
+                @error('portal_email')<div class="error">{{ $message }}</div>@enderror
+            </div>
+        </div>
+        <div class="form-group">
+            <label for="portal_password">Senha</label>
+            <input type="password" id="portal_password" name="portal_password" @unless($portalUser) required @endunless autocomplete="new-password">
+            <div class="hint">{{ $portalUser ? 'Deixe em branco para manter a senha atual.' : 'Mínimo de 8 caracteres.' }}</div>
+            @error('portal_password')<div class="error">{{ $message }}</div>@enderror
+        </div>
+        <button type="submit" class="btn btn-primary btn-sm">Salvar acesso</button>
+    </form>
+</div>
+
+<div class="card">
     <h3>API Key</h3>
     @if($tenant->hasApiKey())
         <p style="font-size:.9rem;margin-bottom:1rem">

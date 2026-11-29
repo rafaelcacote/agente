@@ -5,6 +5,7 @@ namespace Database\Seeders;
 use App\Models\Conversation;
 use App\Models\Tenant;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Str;
 
 class TenantSeeder extends Seeder
 {
@@ -25,10 +26,11 @@ class TenantSeeder extends Seeder
         $tenant = Tenant::query()->firstOrCreate(
             ['slug' => $slug],
             [
-                'name'          => 'Empresa padrão (demo)',
+                'uuid' => (string) Str::uuid(),
+                'name' => 'Empresa padrão (demo)',
                 'system_prompt' => config('openai.system_prompt'),
-                'is_active'     => true,
-                'settings'      => [
+                'is_active' => true,
+                'settings' => [
                     'allowed_origins' => $defaultOrigins,
                 ],
             ]

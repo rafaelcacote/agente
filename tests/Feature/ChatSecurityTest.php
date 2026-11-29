@@ -2,12 +2,16 @@
 
 namespace Tests\Feature;
 
+use App\Models\Conversation;
 use App\Models\Tenant;
+use Database\Seeders\TenantSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\FakesOpenAI;
 use Tests\TestCase;
 
 class ChatSecurityTest extends TestCase
 {
+    use FakesOpenAI;
     use RefreshDatabase;
 
     private const DEV_API_KEY = 'ag_test_key_for_security_tests';
@@ -16,15 +20,37 @@ class ChatSecurityTest extends TestCase
     {
         parent::setUp();
 
-        $this->seed(\Database\Seeders\TenantSeeder::class);
+        $this->seed(TenantSeeder::class);
 
         Tenant::query()->where('slug', 'default')->first()?->setApiKeyFromPlain(self::DEV_API_KEY);
+
+        $this->fakeOpenAI();
     }
 
     public function test_request_without_api_key_returns_unauthorized_when_tenant_has_key(): void
     {
         $response = $this->postJson('/api/chat/message', [
-            'message'     => 'qual o prazo?',
+            'message' => 'qual o prazo?',
+            'tenant_slug' => 'default',
+        ], [
+            'Origin' => 'http://127.0.0.1:8000',
+        ]);
+
+        $response->assertUnauthorized();
+        $response->assertJsonPath('error', 'API Key não informada.');
+    }
+
+    public function test_request_without_api_key_is_rejected_when_requirement_is_enabled_even_without_tenant_hash(): void
+    {
+        config(['chat.require_api_key' => true]);
+
+        Tenant::query()->where('slug', 'default')->update([
+            'api_key_hash' => null,
+            'api_key_prefix' => null,
+        ]);
+
+        $response = $this->postJson('/api/chat/message', [
+            'message' => 'olá',
             'tenant_slug' => 'default',
         ], [
             'Origin' => 'http://127.0.0.1:8000',
@@ -37,11 +63,11 @@ class ChatSecurityTest extends TestCase
     public function test_request_with_valid_api_key_is_accepted(): void
     {
         $response = $this->postJson('/api/chat/message', [
-            'message'     => 'qual o prazo?',
+            'message' => 'qual o prazo?',
             'tenant_slug' => 'default',
         ], [
-            'Origin'        => 'http://127.0.0.1:8000',
-            'X-Agent-Key'   => self::DEV_API_KEY,
+            'Origin' => 'http://127.0.0.1:8000',
+            'X-Agent-Key' => self::DEV_API_KEY,
             'X-Tenant-Slug' => 'default',
         ]);
 
@@ -53,11 +79,11 @@ class ChatSecurityTest extends TestCase
     public function test_request_with_invalid_api_key_returns_unauthorized(): void
     {
         $response = $this->postJson('/api/chat/message', [
-            'message'     => 'ola',
+            'message' => 'ola',
             'tenant_slug' => 'default',
         ], [
-            'Origin'        => 'http://127.0.0.1:8000',
-            'X-Agent-Key'   => 'ag_invalid_key',
+            'Origin' => 'http://127.0.0.1:8000',
+            'X-Agent-Key' => 'ag_invalid_key',
             'X-Tenant-Slug' => 'default',
         ]);
 
@@ -70,23 +96,23 @@ class ChatSecurityTest extends TestCase
         config(['chat.rate_limit.per_minute' => 2]);
 
         $headers = [
-            'Origin'        => 'http://127.0.0.1:8000',
-            'X-Agent-Key'   => self::DEV_API_KEY,
+            'Origin' => 'http://127.0.0.1:8000',
+            'X-Agent-Key' => self::DEV_API_KEY,
             'X-Tenant-Slug' => 'default',
         ];
 
         $this->postJson('/api/chat/message', [
-            'message'     => 'qual o prazo?',
+            'message' => 'qual o prazo?',
             'tenant_slug' => 'default',
         ], $headers)->assertOk();
 
         $this->postJson('/api/chat/message', [
-            'message'     => 'qual o prazo de entrega?',
+            'message' => 'qual o prazo de entrega?',
             'tenant_slug' => 'default',
         ], $headers)->assertOk();
 
         $response = $this->postJson('/api/chat/message', [
-            'message'     => 'mais uma',
+            'message' => 'mais uma',
             'tenant_slug' => 'default',
         ], $headers);
 
@@ -105,15 +131,15 @@ class ChatSecurityTest extends TestCase
     public function test_metadata_is_sanitized(): void
     {
         $response = $this->postJson('/api/chat/message', [
-            'message'     => 'qual o prazo?',
+            'message' => 'qual o prazo?',
             'tenant_slug' => 'default',
-            'metadata'    => [
+            'metadata' => [
                 'nome' => '<script>alert(1)</script>João',
                 'page' => 'https://loja.com/contato',
             ],
         ], [
-            'Origin'        => 'http://127.0.0.1:8000',
-            'X-Agent-Key'   => self::DEV_API_KEY,
+            'Origin' => 'http://127.0.0.1:8000',
+            'X-Agent-Key' => self::DEV_API_KEY,
             'X-Tenant-Slug' => 'default',
         ]);
 
@@ -125,7 +151,7 @@ class ChatSecurityTest extends TestCase
             'uuid' => $uuid,
         ]);
 
-        $conversation = \App\Models\Conversation::query()->where('uuid', $uuid)->first();
+        $conversation = Conversation::query()->where('uuid', $uuid)->first();
 
         $this->assertSame('alert(1)João', $conversation?->metadata['nome'] ?? null);
     }

@@ -1,0 +1,14 @@
+services:
+  postgres:
+    image: docker.io/library/postgres:16
+    container_name: agente-postgres
+    restart: unless-stopped
+    env_file:
+      - .postgres.env
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - agente-postgres:/var/lib/postgresql/data
+
+volumes:
+  agente-postgres:

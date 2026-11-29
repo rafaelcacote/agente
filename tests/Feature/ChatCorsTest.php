@@ -3,11 +3,14 @@
 namespace Tests\Feature;
 
 use App\Models\Tenant;
+use Database\Seeders\TenantSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\FakesOpenAI;
 use Tests\TestCase;
 
 class ChatCorsTest extends TestCase
 {
+    use FakesOpenAI;
     use RefreshDatabase;
 
     private const API_KEY = 'ag_test_cors_key';
@@ -16,16 +19,18 @@ class ChatCorsTest extends TestCase
     {
         parent::setUp();
 
-        $this->seed(\Database\Seeders\TenantSeeder::class);
+        $this->seed(TenantSeeder::class);
 
         Tenant::query()->where('slug', 'default')->first()?->setApiKeyFromPlain(self::API_KEY);
+
+        $this->fakeOpenAI();
     }
 
     /** @return array<string, string> */
     private function chatHeaders(array $extra = []): array
     {
         return array_merge([
-            'X-Agent-Key'   => self::API_KEY,
+            'X-Agent-Key' => self::API_KEY,
             'X-Tenant-Slug' => 'default',
         ], $extra);
     }
@@ -45,16 +50,16 @@ class ChatCorsTest extends TestCase
             ]
         );
 
-        $response->assertOk();
+        $response->assertNoContent();
         $response->assertHeader('Access-Control-Allow-Origin', 'http://localhost:8000');
     }
 
     public function test_post_is_allowed_from_configured_tenant_origin(): void
     {
         $response = $this->postJson('/api/chat/message', [
-            'message'     => 'qual o prazo de entrega?',
+            'message' => 'qual o prazo de entrega?',
             'tenant_slug' => 'default',
-            'source'      => 'test',
+            'source' => 'test',
         ], $this->chatHeaders([
             'Origin' => 'http://127.0.0.1:8000',
         ]));
@@ -73,7 +78,7 @@ class ChatCorsTest extends TestCase
         ]);
 
         $response = $this->postJson('/api/chat/message', [
-            'message'     => 'Olá',
+            'message' => 'Olá',
             'tenant_slug' => 'default',
         ], $this->chatHeaders([
             'Origin' => 'http://site-malicioso.test',
@@ -93,7 +98,7 @@ class ChatCorsTest extends TestCase
         ]);
 
         $response = $this->postJson('/api/chat/message', [
-            'message'     => 'Olá',
+            'message' => 'Olá',
             'tenant_slug' => 'default',
         ], $this->chatHeaders());
 
@@ -108,7 +113,7 @@ class ChatCorsTest extends TestCase
         ]);
 
         $response = $this->postJson('/api/chat/message', [
-            'message'     => 'qual o prazo?',
+            'message' => 'qual o prazo?',
             'tenant_slug' => 'default',
         ], $this->chatHeaders([
             'Origin' => 'http://qualquer-site.test',

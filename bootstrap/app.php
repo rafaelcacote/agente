@@ -1,5 +1,14 @@
 <?php
 
+use App\Http\Middleware\AddChatSecurityHeaders;
+use App\Http\Middleware\AdminAuthenticate;
+use App\Http\Middleware\AuthenticateTenantApiKey;
+use App\Http\Middleware\MergeChatCorsOrigins;
+use App\Http\Middleware\PortalAuthenticate;
+use App\Http\Middleware\RedirectIfAdminAuthenticated;
+use App\Http\Middleware\RedirectIfPortalAuthenticated;
+use App\Http\Middleware\RestrictDevelopmentRoutes;
+use App\Http\Middleware\ValidateTenantOrigin;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -12,18 +21,21 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
         then: function () {
             require __DIR__.'/../routes/admin.php';
+            require __DIR__.'/../routes/portal.php';
         },
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->prepend(\App\Http\Middleware\MergeChatCorsOrigins::class);
+        $middleware->prepend(MergeChatCorsOrigins::class);
 
         $middleware->alias([
-            'tenant.origin'   => \App\Http\Middleware\ValidateTenantOrigin::class,
-            'tenant.api-key'  => \App\Http\Middleware\AuthenticateTenantApiKey::class,
-            'chat.security'   => \App\Http\Middleware\AddChatSecurityHeaders::class,
-            'dev.only'        => \App\Http\Middleware\RestrictDevelopmentRoutes::class,
-            'admin'           => \App\Http\Middleware\AdminAuthenticate::class,
-            'admin.guest'     => \App\Http\Middleware\RedirectIfAdminAuthenticated::class,
+            'tenant.origin' => ValidateTenantOrigin::class,
+            'tenant.api-key' => AuthenticateTenantApiKey::class,
+            'chat.security' => AddChatSecurityHeaders::class,
+            'dev.only' => RestrictDevelopmentRoutes::class,
+            'admin' => AdminAuthenticate::class,
+            'admin.guest' => RedirectIfAdminAuthenticated::class,
+            'portal' => PortalAuthenticate::class,
+            'portal.guest' => RedirectIfPortalAuthenticated::class,
         ]);
 
         $middleware->appendToGroup('api', [

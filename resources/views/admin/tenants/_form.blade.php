@@ -32,6 +32,20 @@
     @error('allowed_origins')<div class="error">{{ $message }}</div>@enderror
 </div>
 
+<div class="form-group">
+    <label for="catalog_base_url">URL do site para consultas</label>
+    <input type="url" id="catalog_base_url" name="catalog_base_url" value="{{ old('catalog_base_url', $tenant->settings['catalog_base_url'] ?? '') }}" placeholder="https://www.exemplo.com.br">
+    <div class="hint">Origem https, sem caminho. O agente consulta eventos, horários e notícias desse site. Vazio desliga as consultas.</div>
+    @error('catalog_base_url')<div class="error">{{ $message }}</div>@enderror
+</div>
+
+<div class="form-group">
+    <label for="monthly_token_quota">Cota mensal de tokens</label>
+    <input type="number" id="monthly_token_quota" name="monthly_token_quota" min="1" step="1" value="{{ old('monthly_token_quota', $tenant->settings['monthly_token_quota'] ?? '') }}" placeholder="Sem limite">
+    <div class="hint">Vazio não limita o cliente. Quando os tokens do mês chegam nesse número, a próxima mensagem não chama a OpenAI.</div>
+    @error('monthly_token_quota')<div class="error">{{ $message }}</div>@enderror
+</div>
+
 <div class="form-row">
     <div class="form-group">
         <label for="widget_primary_color">Cor do widget</label>

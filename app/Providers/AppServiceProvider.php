@@ -4,7 +4,10 @@ namespace App\Providers;
 
 use App\Services\Cors\TenantOriginResolver;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Foundation\Events\DiagnosingHealth;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
@@ -23,7 +26,15 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        $this->configureHealthChecks();
         $this->configureRateLimiting();
+    }
+
+    private function configureHealthChecks(): void
+    {
+        Event::listen(DiagnosingHealth::class, function () {
+            DB::connection()->select('select 1');
+        });
     }
 
     private function configureRateLimiting(): void
@@ -33,7 +44,7 @@ class AppServiceProvider extends ServiceProvider
                 ->by($request->ip())
                 ->response(fn () => response()->json([
                     'success' => false,
-                    'error'   => 'Muitas requisições. Aguarde um momento antes de tentar novamente.',
+                    'error' => 'Muitas requisições. Aguarde um momento antes de tentar novamente.',
                 ], 429));
         });
 
@@ -45,7 +56,7 @@ class AppServiceProvider extends ServiceProvider
                 ->by($key)
                 ->response(fn () => response()->json([
                     'success' => false,
-                    'error'   => 'Limite diário de mensagens atingido para este agente.',
+                    'error' => 'Limite diário de mensagens atingido para este agente.',
                 ], 429));
         });
     }

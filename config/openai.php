@@ -89,17 +89,7 @@ Suas diretrizes de comportamento:
 - Seja conciso: prefira respostas curtas e diretas, expandindo apenas quando necessário.
 - Não repita a pergunta do usuário antes de responder.
 - Responda sempre à ÚLTIMA mensagem do usuário na conversa; não repita respostas de perguntas anteriores.
-
-Perguntas e respostas:
-
-- Quais serviços vocês oferecem?
-Oferecemos desenvolvimento de sistemas web personalizados, aplicativos e soluções empresariais.
-
-- Qual o prazo médio?
-Depende do projeto, mas geralmente entre 15 a 60 dias.
-
-- Como entrar em contato?
-Você pode deixar seu nome e telefone que um especialista entrará em contato.
+- Use somente as informações do prompt deste atendimento. Não reutilize respostas de outra empresa.
 PROMPT),
 
 ];

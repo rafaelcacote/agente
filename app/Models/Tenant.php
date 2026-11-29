@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Services\Cors\AllowedOriginRegistry;
 use App\Support\AllowedOrigin;
+use App\Support\CatalogBaseUrl;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -30,7 +31,7 @@ class Tenant extends Model
     ];
 
     protected $casts = [
-        'settings'  => 'array',
+        'settings' => 'array',
         'is_active' => 'boolean',
     ];
 
@@ -69,6 +70,37 @@ class Tenant extends Model
         return filled($this->api_key_hash);
     }
 
+    public function catalogBaseUrl(): ?string
+    {
+        $url = $this->settings['catalog_base_url'] ?? null;
+
+        return is_string($url) ? CatalogBaseUrl::normalize($url) : null;
+    }
+
+    public function monthlyTokenQuota(): ?int
+    {
+        $quota = $this->settings['monthly_token_quota'] ?? null;
+
+        if ($quota === null || $quota === '') {
+            return null;
+        }
+
+        return (int) $quota;
+    }
+
+    public function tokensUsedThisMonth(): int
+    {
+        $start = now()->startOfMonth();
+        $end = now()->endOfMonth();
+
+        return (int) Message::query()
+            ->whereBetween('created_at', [$start, $end])
+            ->whereHas('conversation', function ($query) {
+                $query->where('tenant_id', $this->id);
+            })
+            ->sum('total_tokens');
+    }
+
     public function verifyApiKey(string $plainKey): bool
     {
         if (! $this->hasApiKey()) {
@@ -86,7 +118,7 @@ class Tenant extends Model
         $plainKey = 'ag_'.Str::lower(Str::random(40));
 
         $this->forceFill([
-            'api_key_hash'   => Hash::make($plainKey),
+            'api_key_hash' => Hash::make($plainKey),
             'api_key_prefix' => substr($plainKey, 0, 12),
         ])->save();
 
@@ -96,7 +128,7 @@ class Tenant extends Model
     public function setApiKeyFromPlain(string $plainKey): void
     {
         $this->forceFill([
-            'api_key_hash'   => Hash::make($plainKey),
+            'api_key_hash' => Hash::make($plainKey),
             'api_key_prefix' => substr($plainKey, 0, 12),
         ])->save();
     }
@@ -104,6 +136,11 @@ class Tenant extends Model
     public function conversations(): HasMany
     {
         return $this->hasMany(Conversation::class);
+    }
+
+    public function users(): HasMany
+    {
+        return $this->hasMany(User::class);
     }
 
     public function scopeActive($query)

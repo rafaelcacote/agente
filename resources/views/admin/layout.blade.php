@@ -136,16 +136,21 @@
 <body>
 <div class="admin-shell">
     <aside class="sidebar">
-        <h1>Agente Admin</h1>
-        <nav>
-            <a href="{{ route('admin.dashboard') }}" class="{{ request()->routeIs('admin.dashboard') ? 'active' : '' }}">Dashboard</a>
-            <a href="{{ route('admin.tenants.index') }}" class="{{ request()->routeIs('admin.tenants.*') ? 'active' : '' }}">Tenants</a>
-            <a href="{{ route('admin.conversations.index') }}" class="{{ request()->routeIs('admin.conversations.*') ? 'active' : '' }}">Conversas</a>
-        </nav>
-        <form action="{{ route('admin.logout') }}" method="POST" class="logout">
-            @csrf
-            <button type="submit" class="btn btn-secondary btn-sm" style="width:100%">Sair</button>
-        </form>
+        @hasSection('sidebar')
+            @yield('sidebar')
+        @else
+            <h1>Agente Admin</h1>
+            <nav>
+                <a href="{{ route('admin.dashboard') }}" class="{{ request()->routeIs('admin.dashboard') ? 'active' : '' }}">Dashboard</a>
+                <a href="{{ route('admin.tenants.index') }}" class="{{ request()->routeIs('admin.tenants.*') ? 'active' : '' }}">Tenants</a>
+                <a href="{{ route('admin.conversations.index') }}" class="{{ request()->routeIs('admin.conversations.*') ? 'active' : '' }}">Conversas</a>
+                <a href="{{ route('admin.profile') }}" class="{{ request()->routeIs('admin.profile') ? 'active' : '' }}">Perfil</a>
+            </nav>
+            <form action="{{ route('admin.logout') }}" method="POST" class="logout">
+                @csrf
+                <button type="submit" class="btn btn-secondary btn-sm" style="width:100%">Sair</button>
+            </form>
+        @endif
     </aside>
     <main class="main">
         @if(session('success'))

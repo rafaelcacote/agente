@@ -5,10 +5,10 @@ namespace App\Services\Chat;
 use App\Models\Conversation;
 use App\Models\Message;
 use App\Models\Tenant;
+use App\Services\Catalog\CatalogToolRunner;
 use App\Services\OpenAI\OpenAIService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
 
@@ -67,61 +67,24 @@ class ChatService
 
             $conversation->loadMissing('tenant');
 
+            $this->ensureMonthlyQuota($conversation->tenant);
+
             $userMsg = $this->persistUserMessage($conversation, $userMessage);
 
-            $ruleBasedReply = $this->getRuleBasedReply($userMessage);
-
-            if ($ruleBasedReply !== null) {
-                $assistantMsg = $this->persistAssistantMessage($conversation, [
-                    'content'           => $ruleBasedReply,
-                    'model'             => 'rule-based-faq',
-                    'prompt_tokens'     => 0,
-                    'completion_tokens' => 0,
-                    'total_tokens'      => 0,
-                    'raw'               => ['source' => 'faq_match'],
-                ]);
-
-                return [
-                    'conversation_uuid' => $conversation->uuid,
-                    'tenant_slug'       => $conversation->tenant?->slug,
-                    'message'           => [
-                        'id'         => $userMsg->id,
-                        'role'       => $userMsg->role,
-                        'content'    => $userMsg->content,
-                        'created_at' => $userMsg->created_at->toIso8601String(),
-                    ],
-                    'reply' => [
-                        'id'      => $assistantMsg->id,
-                        'role'    => $assistantMsg->role,
-                        'content' => $assistantMsg->content,
-                        'model'   => $assistantMsg->model,
-                        'tokens'  => [
-                            'prompt'     => $assistantMsg->prompt_tokens,
-                            'completion' => $assistantMsg->completion_tokens,
-                            'total'      => $assistantMsg->total_tokens,
-                        ],
-                        'created_at' => $assistantMsg->created_at->toIso8601String(),
-                    ],
-                ];
-            }
-
             $contextMessages = $conversation->getContextMessages($this->contextLimit);
-            $openAIMessages  = $contextMessages->map->toOpenAIFormat()->values()->all();
+            $openAIMessages = $contextMessages->map->toOpenAIFormat()->values()->all();
 
             Log::info('[Chat] Enviando para OpenAI', [
                 'conversation_uuid' => $conversation->uuid,
-                'context_count'     => count($openAIMessages),
+                'context_count' => count($openAIMessages),
             ]);
 
             try {
-                $aiResponse = $this->openAI->chat(
-                    $openAIMessages,
-                    $conversation->system_prompt
-                );
+                $aiResponse = $this->completeWithTools($conversation, $openAIMessages);
             } catch (Throwable $e) {
                 Log::error('[Chat] Falha ao chamar OpenAI', [
                     'conversation_uuid' => $conversation->uuid,
-                    'error'             => $e->getMessage(),
+                    'error' => $e->getMessage(),
                 ]);
                 throw $e;
             }
@@ -130,22 +93,22 @@ class ChatService
 
             return [
                 'conversation_uuid' => $conversation->uuid,
-                'tenant_slug'       => $conversation->tenant?->slug,
-                'message'           => [
-                    'id'         => $userMsg->id,
-                    'role'       => $userMsg->role,
-                    'content'    => $userMsg->content,
+                'tenant_slug' => $conversation->tenant?->slug,
+                'message' => [
+                    'id' => $userMsg->id,
+                    'role' => $userMsg->role,
+                    'content' => $userMsg->content,
                     'created_at' => $userMsg->created_at->toIso8601String(),
                 ],
                 'reply' => [
-                    'id'      => $assistantMsg->id,
-                    'role'    => $assistantMsg->role,
+                    'id' => $assistantMsg->id,
+                    'role' => $assistantMsg->role,
                     'content' => $assistantMsg->content,
-                    'model'   => $assistantMsg->model,
-                    'tokens'  => [
-                        'prompt'     => $assistantMsg->prompt_tokens,
+                    'model' => $assistantMsg->model,
+                    'tokens' => [
+                        'prompt' => $assistantMsg->prompt_tokens,
                         'completion' => $assistantMsg->completion_tokens,
-                        'total'      => $assistantMsg->total_tokens,
+                        'total' => $assistantMsg->total_tokens,
                     ],
                     'created_at' => $assistantMsg->created_at->toIso8601String(),
                 ],
@@ -181,7 +144,7 @@ class ChatService
             }
 
             Log::info('[Chat] Conversa existente localizada', [
-                'uuid'      => $conversation->uuid,
+                'uuid' => $conversation->uuid,
                 'tenant_id' => $conversation->tenant_id,
             ]);
 
@@ -193,18 +156,18 @@ class ChatService
         $systemPrompt = $tenant->system_prompt ?: config('openai.system_prompt');
 
         $conversation = Conversation::create([
-            'tenant_id'     => $tenant->id,
-            'source'        => $source,
-            'ip_address'    => $ipAddress,
-            'user_agent'    => $userAgent,
-            'metadata'      => $metadata ?: null,
-            'model'         => config('openai.model'),
+            'tenant_id' => $tenant->id,
+            'source' => $source,
+            'ip_address' => $ipAddress,
+            'user_agent' => $userAgent,
+            'metadata' => $metadata ?: null,
+            'model' => config('openai.model'),
             'system_prompt' => $systemPrompt,
         ]);
 
         Log::info('[Chat] Nova conversa criada', [
-            'uuid'        => $conversation->uuid,
-            'tenant_id'   => $tenant->id,
+            'uuid' => $conversation->uuid,
+            'tenant_id' => $tenant->id,
             'tenant_slug' => $tenant->slug,
         ]);
 
@@ -229,45 +192,92 @@ class ChatService
         return $tenant;
     }
 
+    private function ensureMonthlyQuota(?Tenant $tenant): void
+    {
+        if ($tenant === null) {
+            return;
+        }
+
+        $quota = $tenant->monthlyTokenQuota();
+
+        if ($quota === null) {
+            return;
+        }
+
+        if ($tenant->tokensUsedThisMonth() >= $quota) {
+            throw new RuntimeException('A cota mensal de tokens deste agente foi atingida.');
+        }
+    }
+
+    private function completeWithTools(Conversation $conversation, array $messages): array
+    {
+        $baseUrl = $conversation->tenant?->catalogBaseUrl();
+        $tools = $baseUrl !== null ? CatalogToolRunner::definitions() : [];
+        $systemPrompt = (string) $conversation->system_prompt;
+
+        if ($tools !== []) {
+            $systemPrompt = trim($systemPrompt."\n\n".CatalogToolRunner::instructions());
+        }
+
+        $runner = new CatalogToolRunner($baseUrl ?? '');
+        $promptTokens = 0;
+        $completionTokens = 0;
+        $totalTokens = 0;
+        $response = null;
+
+        for ($round = 0; $round < 4; $round++) {
+            $response = $this->openAI->chat($messages, $systemPrompt, $round < 3 ? $tools : []);
+            $promptTokens += $response['prompt_tokens'];
+            $completionTokens += $response['completion_tokens'];
+            $totalTokens += $response['total_tokens'];
+
+            if ($response['tool_calls'] === [] || $baseUrl === null || $round === 3) {
+                break;
+            }
+
+            $messages[] = $response['assistant_message'];
+
+            foreach ($response['tool_calls'] as $call) {
+                if (! is_array($call)) {
+                    continue;
+                }
+
+                $messages[] = [
+                    'role' => 'tool',
+                    'tool_call_id' => (string) ($call['id'] ?? ''),
+                    'content' => $runner->run($call),
+                ];
+            }
+        }
+
+        $response['content'] = $response['content'] ?: 'Não consegui consultar os dados do site agora.';
+        $response['prompt_tokens'] = $promptTokens;
+        $response['completion_tokens'] = $completionTokens;
+        $response['total_tokens'] = $totalTokens;
+
+        return $response;
+    }
+
     private function persistUserMessage(Conversation $conversation, string $content): Message
     {
         return Message::create([
             'conversation_id' => $conversation->id,
-            'role'            => 'user',
-            'content'         => $content,
+            'role' => 'user',
+            'content' => $content,
         ]);
     }
 
     private function persistAssistantMessage(Conversation $conversation, array $aiResponse): Message
     {
         return Message::create([
-            'conversation_id'  => $conversation->id,
-            'role'             => 'assistant',
-            'content'          => $aiResponse['content'],
-            'model'            => $aiResponse['model'],
-            'prompt_tokens'    => $aiResponse['prompt_tokens'],
+            'conversation_id' => $conversation->id,
+            'role' => 'assistant',
+            'content' => $aiResponse['content'],
+            'model' => $aiResponse['model'],
+            'prompt_tokens' => $aiResponse['prompt_tokens'],
             'completion_tokens' => $aiResponse['completion_tokens'],
-            'total_tokens'     => $aiResponse['total_tokens'],
-            'raw_response'     => $aiResponse['raw'],
+            'total_tokens' => $aiResponse['total_tokens'],
+            'raw_response' => $aiResponse['raw'],
         ]);
-    }
-
-    private function getRuleBasedReply(string $userMessage): ?string
-    {
-        $normalized = Str::lower(Str::ascii($userMessage));
-
-        if (preg_match('/\b(prazo|tempo|entrega)\b/', $normalized)) {
-            return 'Depende do projeto, mas geralmente entre 15 a 60 dias.';
-        }
-
-        if (preg_match('/\b(contato|falar|telefone|whatsapp|email)\b/', $normalized)) {
-            return 'Voce pode deixar seu nome e telefone que um especialista entrara em contato.';
-        }
-
-        if (preg_match('/\b(servico|servicos|oferecem|fazem)\b/', $normalized)) {
-            return 'Oferecemos desenvolvimento de sistemas web personalizados, aplicativos e solucoes empresariais.';
-        }
-
-        return null;
     }
 }

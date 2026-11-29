@@ -127,7 +127,7 @@ Quando o tenant define `allowed_origins`, a API valida o header `Origin` (ou `Re
 ### Segurança (API Key e rate limit)
 
 ```env
-CHAT_REQUIRE_API_KEY=true          # true em produção
+CHAT_REQUIRE_API_KEY=false         # produção exige a chave mesmo assim
 CHAT_RATE_LIMIT_PER_MINUTE=30      # por IP
 CHAT_RATE_LIMIT_PER_DAY=500        # por tenant
 DEFAULT_TENANT_API_KEY=ag_dev_...  # chave do tenant default (dev/seeder)
@@ -145,9 +145,10 @@ Rotas `/chat/test` e `/widget/demo` ficam **inacessíveis** quando `APP_ENV=prod
 
 ### Painel administrativo (`/admin`)
 
-```env
-ADMIN_EMAIL=admin@agente.local
-ADMIN_PASSWORD=sua_senha_forte
+O administrador é um usuário na tabela `users`, com a senha gravada em hash. Crie o primeiro assim:
+
+```bash
+php artisan admin:create admin@agente.local "sua_senha_forte"
 ```
 
 Acesse `http://127.0.0.1:8000/admin` para:
