@@ -137,7 +137,8 @@
   src="{{ url('/widget/agente.js') }}"
   data-tenant="default"
   data-position="bottom-right"
-  data-primary-color="#1a1a2e"
+  data-primary-color="#206294"
+  data-accent-color="#D0A830"
   data-greeting="Olá! Como posso ajudar você hoje?"
   data-api-key="sua-api-key"
   async
@@ -150,7 +151,8 @@
             <li><code>data-tenant</code> — slug do tenant (obrigatório)</li>
             <li><code>data-api-url</code> — URL do endpoint (opcional; padrão: origem do script + <code>/api/chat/message</code>)</li>
             <li><code>data-position</code> — <code>bottom-right</code> ou <code>bottom-left</code></li>
-            <li><code>data-primary-color</code> — cor principal do widget</li>
+            <li><code>data-primary-color</code> — azul do cabeçalho e das mensagens do visitante</li>
+            <li><code>data-accent-color</code> — amarelo do botão flutuante e do Enviar</li>
             <li><code>data-greeting</code> — mensagem exibida quando não há mensagens</li>
             <li><code>data-api-key</code> — chave pública do tenant (obrigatória quando configurada)</li>
         </ul>
@@ -164,7 +166,8 @@
     src="{{ url('/widget/agente.js') }}"
     data-tenant="default"
     data-position="bottom-right"
-    data-primary-color="#1a1a2e"
+    data-primary-color="#206294"
+    data-accent-color="#D0A830"
     data-greeting="Olá! Como posso ajudar você hoje?"
     @if($apiKey) data-api-key="{{ $apiKey }}" @endif
     async

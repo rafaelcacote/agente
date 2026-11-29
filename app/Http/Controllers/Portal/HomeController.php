@@ -38,7 +38,7 @@ class HomeController extends Controller
         $settings = is_array($tenant->settings) ? $tenant->settings : [];
         $settings['allowed_origins'] = Tenant::parseOriginsFromText($data['allowed_origins'] ?? '');
         $color = $data['widget_primary_color'] ?? '';
-        $settings['widget_primary_color'] = $color !== '' ? $color : ($settings['widget_primary_color'] ?? '#1a1a2e');
+        $settings['widget_primary_color'] = $color !== '' ? $color : ($settings['widget_primary_color'] ?? '#206294');
         $settings['widget_greeting'] = $data['widget_greeting'] ?? ($settings['widget_greeting'] ?? '');
 
         $tenant->update([

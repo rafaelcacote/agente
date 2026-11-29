@@ -49,7 +49,7 @@
 <div class="form-row">
     <div class="form-group">
         <label for="widget_primary_color">Cor do widget</label>
-        <input type="text" id="widget_primary_color" name="widget_primary_color" value="{{ old('widget_primary_color', $tenant->settings['widget_primary_color'] ?? '#1a1a2e') }}" placeholder="#1a1a2e">
+        <input type="text" id="widget_primary_color" name="widget_primary_color" value="{{ old('widget_primary_color', $tenant->settings['widget_primary_color'] ?? '#206294') }}" placeholder="#206294">
         @error('widget_primary_color')<div class="error">{{ $message }}</div>@enderror
     </div>
     <div class="form-group">

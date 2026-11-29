@@ -172,7 +172,7 @@ class Tenant extends Model
     public function buildEmbedSnippet(?string $apiKey = null): string
     {
         $baseUrl = rtrim(config('app.url'), '/');
-        $color = $this->settings['widget_primary_color'] ?? '#1a1a2e';
+        $color = $this->settings['widget_primary_color'] ?? '#206294';
         $greeting = $this->settings['widget_greeting'] ?? 'Olá! Como posso ajudar?';
 
         $lines = [

@@ -6,7 +6,8 @@
  *     src="https://seu-dominio.com/widget/agente.js"
  *     data-tenant="minha-empresa"
  *     data-position="bottom-right"
- *     data-primary-color="#1a1a2e"
+ *     data-primary-color="#206294"
+ *     data-accent-color="#D0A830"
  *     data-greeting="Olá! Como posso ajudar?"
  *     data-api-key="ag_sua_chave_aqui"
  *     async
@@ -57,6 +58,7 @@
         closeBtn: shadow.getElementById('agente-close'),
         messages: shadow.getElementById('agente-messages'),
         emptyState: shadow.getElementById('agente-empty'),
+        emptyText: shadow.getElementById('agente-empty-text'),
         input: shadow.getElementById('agente-input'),
         sendBtn: shadow.getElementById('agente-send'),
         newChatBtn: shadow.getElementById('agente-new-chat'),
@@ -73,7 +75,8 @@
         var tenant = script.getAttribute('data-tenant') || '';
         var apiUrl = script.getAttribute('data-api-url') || '';
         var position = script.getAttribute('data-position') || 'bottom-right';
-        var primaryColor = script.getAttribute('data-primary-color') || '#1a1a2e';
+        var primaryColor = cssColor(script.getAttribute('data-primary-color'), '#206294', true);
+        var accentColor = cssColor(script.getAttribute('data-accent-color'), '#D0A830', false);
         var greeting = script.getAttribute('data-greeting') || 'Olá! Envie uma mensagem para iniciar.';
         var apiKey = script.getAttribute('data-api-key') || '';
 
@@ -95,8 +98,20 @@
             apiKey: apiKey.trim(),
             position: position === 'bottom-left' ? 'bottom-left' : 'bottom-right',
             primaryColor: primaryColor,
+            accentColor: accentColor,
             greeting: greeting,
         };
+    }
+
+    function cssColor(value, fallback, remapLegacy) {
+        var color = (value || '').trim();
+        if (!/^#([0-9a-fA-F]{3,8})$/.test(color)) {
+            return fallback;
+        }
+        if (remapLegacy && color.toLowerCase() === '#1a1a2e') {
+            return fallback;
+        }
+        return color;
     }
 
     function buildHeaders() {
@@ -119,68 +134,79 @@
     function buildTemplate(cfg) {
         var align = cfg.position === 'bottom-left' ? 'left: 20px; right: auto;' : 'right: 20px; left: auto;';
 
+        var chatIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H6l-2 2V4h16v12z"/></svg>';
+
         return (
             '<style>' +
             ':host, * { box-sizing: border-box; }' +
-            '#agente-root { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 14px; line-height: 1.4; }' +
+            '#agente-root { font-family: "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 14px; line-height: 1.45; color: #16324f; }' +
             '#agente-launcher {' +
             '  position: fixed; bottom: 20px; ' + align +
-            '  width: 56px; height: 56px; border-radius: 50%; border: none; cursor: pointer;' +
-            '  background: ' + cfg.primaryColor + '; color: #fff; box-shadow: 0 4px 14px rgba(0,0,0,.2);' +
+            '  width: 60px; height: 60px; border-radius: 50%; border: none; cursor: pointer;' +
+            '  background: ' + cfg.accentColor + '; color: #133f6c; box-shadow: 0 8px 22px rgba(19,63,108,.28);' +
             '  display: flex; align-items: center; justify-content: center; z-index: 2147483000;' +
             '  transition: transform .2s, box-shadow .2s;' +
             '}' +
-            '#agente-launcher:hover { transform: scale(1.05); box-shadow: 0 6px 20px rgba(0,0,0,.25); }' +
-            '#agente-launcher svg { width: 26px; height: 26px; fill: currentColor; }' +
+            '#agente-launcher:hover { transform: scale(1.05); box-shadow: 0 10px 26px rgba(19,63,108,.34); }' +
+            '#agente-launcher svg { width: 28px; height: 28px; fill: currentColor; }' +
             '#agente-panel {' +
-            '  position: fixed; bottom: 88px; ' + align +
-            '  width: 380px; max-width: calc(100vw - 40px); height: 520px; max-height: calc(100vh - 120px);' +
-            '  background: #fff; border-radius: 16px; box-shadow: 0 8px 32px rgba(0,0,0,.18);' +
+            '  position: fixed; bottom: 96px; ' + align +
+            '  width: 380px; max-width: calc(100vw - 40px); height: 540px; max-height: calc(100vh - 130px);' +
+            '  background: #fff; border-radius: 22px; border: 1px solid rgba(19,63,108,.06);' +
+            '  box-shadow: 0 16px 40px rgba(19,63,108,.18);' +
             '  display: none; flex-direction: column; overflow: hidden; z-index: 2147483001;' +
             '}' +
             '#agente-panel.open { display: flex; }' +
             '#agente-header {' +
-            '  background: ' + cfg.primaryColor + '; color: #fff; padding: 14px 16px;' +
+            '  background: ' + cfg.primaryColor + '; color: #fff; padding: 16px 16px 14px;' +
             '  display: flex; align-items: center; justify-content: space-between; gap: 8px;' +
+            '  border-bottom: 3px solid ' + cfg.accentColor + ';' +
             '}' +
-            '#agente-header h2 { margin: 0; font-size: 15px; font-weight: 600; }' +
-            '#agente-header p { margin: 2px 0 0; font-size: 11px; opacity: .85; }' +
-            '#agente-header-actions { display: flex; gap: 4px; }' +
+            '#agente-header h2 { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: -.01em; }' +
+            '#agente-header p { margin: 3px 0 0; font-size: 12px; font-weight: 500; opacity: .88; }' +
+            '#agente-header-actions { display: flex; gap: 6px; }' +
             '#agente-header-actions button {' +
-            '  background: rgba(255,255,255,.15); border: none; color: #fff; cursor: pointer;' +
-            '  width: 32px; height: 32px; border-radius: 8px; font-size: 16px; line-height: 1;' +
+            '  background: rgba(255,255,255,.16); border: none; color: #fff; cursor: pointer;' +
+            '  width: 32px; height: 32px; border-radius: 999px; font-size: 16px; line-height: 1;' +
             '}' +
-            '#agente-header-actions button:hover { background: rgba(255,255,255,.25); }' +
-            '#agente-messages { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; background: #f8fafc; }' +
-            '#agente-empty { text-align: center; color: #94a3b8; font-size: 13px; margin: auto; padding: 20px; }' +
-            '.agente-msg { display: flex; flex-direction: column; max-width: 85%; gap: 3px; animation: agente-fade .2s ease; }' +
+            '#agente-header-actions button:hover { background: rgba(255,255,255,.28); }' +
+            '#agente-messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; background: #f3f5f7; }' +
+            '#agente-empty { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; padding: 24px 12px; }' +
+            '.agente-empty-mark {' +
+            '  width: 46px; height: 46px; border-radius: 50%; background: ' + cfg.accentColor + '; color: #133f6c;' +
+            '  display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 16px rgba(208,168,48,.35);' +
+            '}' +
+            '.agente-empty-mark svg { width: 22px; height: 22px; fill: currentColor; }' +
+            '#agente-empty p { margin: 0; max-width: 250px; font-size: 14px; font-weight: 600; line-height: 1.5; color: #1c3d5a; }' +
+            '.agente-msg { display: flex; flex-direction: column; max-width: 85%; gap: 4px; animation: agente-fade .2s ease; }' +
             '@keyframes agente-fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }' +
             '.agente-msg.user { align-self: flex-end; align-items: flex-end; }' +
             '.agente-msg.assistant { align-self: flex-start; align-items: flex-start; }' +
-            '.agente-bubble { padding: 9px 13px; border-radius: 16px; word-break: break-word; white-space: pre-wrap; }' +
-            '.agente-msg.user .agente-bubble { background: ' + cfg.primaryColor + '; color: #fff; border-bottom-right-radius: 4px; }' +
-            '.agente-msg.assistant .agente-bubble { background: #e2e8f0; color: #1e293b; border-bottom-left-radius: 4px; }' +
-            '.agente-meta { font-size: 10px; color: #94a3b8; padding: 0 4px; }' +
-            '.agente-typing { align-self: flex-start; display: flex; gap: 4px; padding: 9px 13px; background: #e2e8f0; border-radius: 16px; border-bottom-left-radius: 4px; }' +
-            '.agente-typing span { width: 6px; height: 6px; border-radius: 50%; background: #94a3b8; animation: agente-bounce 1.2s infinite ease-in-out; }' +
+            '.agente-bubble { padding: 10px 14px; border-radius: 18px; word-break: break-word; white-space: pre-wrap; }' +
+            '.agente-msg.user .agente-bubble { background: ' + cfg.primaryColor + '; color: #fff; border-bottom-right-radius: 6px; }' +
+            '.agente-msg.assistant .agente-bubble { background: #fff; color: #1c3348; border: 1px solid #e4ebf1; border-bottom-left-radius: 6px; box-shadow: 0 1px 2px rgba(19,63,108,.05); }' +
+            '.agente-meta { font-size: 10px; color: #7d8c9a; padding: 0 6px; }' +
+            '.agente-typing { align-self: flex-start; display: flex; gap: 4px; padding: 12px 14px; background: #fff; border: 1px solid #e4ebf1; border-radius: 18px; border-bottom-left-radius: 6px; }' +
+            '.agente-typing span { width: 6px; height: 6px; border-radius: 50%; background: #8ea0b0; animation: agente-bounce 1.2s infinite ease-in-out; }' +
             '.agente-typing span:nth-child(2) { animation-delay: .2s; }' +
             '.agente-typing span:nth-child(3) { animation-delay: .4s; }' +
             '@keyframes agente-bounce { 0%,60%,100% { transform: translateY(0); } 30% { transform: translateY(-5px); } }' +
-            '.agente-error { align-self: center; background: #fee2e2; color: #b91c1c; border-radius: 8px; padding: 8px 12px; font-size: 12px; text-align: center; max-width: 95%; }' +
-            '#agente-footer { border-top: 1px solid #e2e8f0; padding: 12px; display: flex; gap: 8px; align-items: flex-end; background: #fff; }' +
-            '#agente-input { flex: 1; resize: none; border: 1px solid #e2e8f0; border-radius: 10px; padding: 9px 12px; font-family: inherit; font-size: 14px; max-height: 100px; outline: none; }' +
-            '#agente-input:focus { border-color: ' + cfg.primaryColor + '; }' +
-            '#agente-input:disabled { background: #f1f5f9; }' +
-            '#agente-send { background: ' + cfg.primaryColor + '; color: #fff; border: none; border-radius: 10px; padding: 9px 14px; cursor: pointer; font-size: 13px; flex-shrink: 0; }' +
-            '#agente-send:disabled { opacity: .5; cursor: not-allowed; }' +
+            '.agente-error { align-self: center; background: #fde8e8; color: #9f2d2d; border-radius: 999px; padding: 8px 14px; font-size: 12px; text-align: center; max-width: 95%; }' +
+            '#agente-footer { border-top: 1px solid #e6edf2; padding: 12px; display: flex; gap: 8px; align-items: flex-end; background: #fff; }' +
+            '#agente-input { flex: 1; resize: none; border: 1px solid #d5dee6; border-radius: 999px; padding: 10px 16px; font-family: inherit; font-size: 14px; color: #16324f; background: #f7f9fb; max-height: 100px; outline: none; }' +
+            '#agente-input:focus { border-color: ' + cfg.primaryColor + '; background: #fff; }' +
+            '#agente-input:disabled { background: #eef2f5; }' +
+            '#agente-send { background: ' + cfg.accentColor + '; color: #133f6c; border: none; border-radius: 999px; padding: 10px 18px; cursor: pointer; font-size: 13px; font-weight: 700; flex-shrink: 0; }' +
+            '#agente-send:hover { filter: brightness(1.05); }' +
+            '#agente-send:disabled { opacity: .55; cursor: not-allowed; }' +
             '@media (max-width: 480px) {' +
-            '  #agente-panel { width: calc(100vw - 24px); bottom: 80px; left: 12px !important; right: 12px !important; height: 70vh; }' +
+            '  #agente-panel { width: calc(100vw - 24px); bottom: 88px; left: 12px !important; right: 12px !important; height: 70vh; border-radius: 18px; }' +
             '  #agente-launcher { bottom: 16px; right: 16px !important; left: auto !important; }' +
             '}' +
             '</style>' +
             '<div id="agente-root">' +
             '  <button id="agente-launcher" type="button" aria-label="Abrir chat" title="Abrir chat">' +
-            '    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H6l-2 2V4h16v12z"/></svg>' +
+            chatIcon +
             '  </button>' +
             '  <div id="agente-panel" role="dialog" aria-label="Chat com assistente">' +
             '    <div id="agente-header">' +
@@ -191,7 +217,10 @@
             '      </div>' +
             '    </div>' +
             '    <div id="agente-messages">' +
-            '      <div id="agente-empty">' + escapeHtml(cfg.greeting) + '</div>' +
+            '      <div id="agente-empty">' +
+            '        <div class="agente-empty-mark" aria-hidden="true">' + chatIcon + '</div>' +
+            '        <p id="agente-empty-text">' + escapeHtml(cfg.greeting) + '</p>' +
+            '      </div>' +
             '    </div>' +
             '    <div id="agente-footer">' +
             '      <textarea id="agente-input" rows="1" placeholder="Digite sua mensagem..." maxlength="4000"></textarea>' +
@@ -399,13 +428,15 @@
     }
 
     function showEmptyState(text) {
-        if (!els.emptyState) {
+        if (!els.emptyState || !els.emptyText) {
             els.emptyState = document.createElement('div');
             els.emptyState.id = 'agente-empty';
+            els.emptyState.innerHTML = '<div class="agente-empty-mark" aria-hidden="true"></div><p id="agente-empty-text"></p>';
             els.messages.appendChild(els.emptyState);
+            els.emptyText = els.emptyState.querySelector('#agente-empty-text');
         }
-        els.emptyState.textContent = text;
-        els.emptyState.style.display = 'block';
+        els.emptyText.textContent = text;
+        els.emptyState.style.display = 'flex';
     }
 
     function clearMessages() {
