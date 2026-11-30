@@ -3,9 +3,7 @@
 use App\Http\Controllers\ChatController;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/', function () {
-    return view('welcome');
-});
+Route::redirect('/', '/admin');
 
 Route::middleware('dev.only')->group(function () {
     // Interface de teste local — bloqueada em APP_ENV=production
