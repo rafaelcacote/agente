@@ -1,6 +1,29 @@
 # Deploy
 
-O código desta etapa não escolhe o provedor. O servidor, o domínio e o certificado HTTPS ficam com quem for publicar. Os testes automáticos continuam no SQLite. O desenvolvimento local usa o Postgres do `compose.yaml`, na porta 5433.
+O Agente publicado fica no VPS `200.141.24.210`, na stack Docker Compose de `/opt/stack`, junto com os outros sistemas. O Postgres 18 e o Caddy dessa stack são compartilhados. Não suba outro banco e não recrie o container do Caddy.
+
+| Endereço | Branch | Container | Imagem |
+|---|---|---|---|
+| https://agentedev.cassote.com | `develop` | `agente_dev` | `ghcr.io/rafaelcacote/agente:develop` |
+| https://agente.cassote.com | `main` | `agente_prod` | `ghcr.io/rafaelcacote/agente:main` |
+
+Um push em `develop` ou `main` dispara `.github/workflows/deploy.yml`. O Actions monta a imagem, envia para o GHCR e recria só o container daquela branch. Segredos do Actions: `SSH_HOST`, `SSH_USERNAME` e `SSH_PRIVATE_KEY`.
+
+`APP_KEY`, `OPENAI_API_KEY` e a senha do banco ficam em `/opt/stack/agente-env/dev.env` e `/opt/stack/agente-env/prod.env`. Esses arquivos não entram no git. O workflow não reescreve o env e não roda migração. Depois do primeiro container:
+
+```bash
+ssh -i ~/.ssh/cerberus_deploy deploy@200.141.24.210
+cd /opt/stack
+docker compose exec -T agente_dev php artisan migrate --force
+```
+
+Em produção, o serviço é `agente_prod`. Se o `Caddyfile` mudar, recarregue o processo que já está no ar:
+
+```bash
+docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
+```
+
+Os testes automáticos continuam no SQLite. O desenvolvimento local usa o Postgres do `compose.yaml`, na porta 5433.
 
 ## Banco local
 
