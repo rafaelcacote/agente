@@ -53,13 +53,13 @@ class OpenAIService
      *
      * @throws RuntimeException em caso de falha na API
      */
-    public function chat(array $messages, ?string $systemPrompt = null, array $tools = []): array
+    public function chat(array $messages, ?string $systemPrompt = null, array $tools = [], ?string $toolChoice = null): array
     {
         if ($this->apiKey === '') {
             throw new RuntimeException('OPENAI_API_KEY não configurada no .env');
         }
 
-        $payload = $this->buildPayload($messages, $systemPrompt, $tools);
+        $payload = $this->buildPayload($messages, $systemPrompt, $tools, $toolChoice);
 
         $this->logRequest($payload);
 
@@ -98,7 +98,7 @@ class OpenAIService
     // Métodos privados
     // -------------------------------------------------------------------------
 
-    private function buildPayload(array $messages, ?string $systemPrompt, array $tools): array
+    private function buildPayload(array $messages, ?string $systemPrompt, array $tools, ?string $toolChoice = null): array
     {
         $systemInstruction = $systemPrompt ?? config('openai.system_prompt');
 
@@ -116,6 +116,10 @@ class OpenAIService
 
         if ($tools !== []) {
             $payload['tools'] = $tools;
+
+            if ($toolChoice !== null) {
+                $payload['tool_choice'] = $toolChoice;
+            }
         }
 
         return $payload;

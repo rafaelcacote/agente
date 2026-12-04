@@ -25,6 +25,10 @@ class SiteCatalogTest extends TestCase
                     ->contains(fn (array $message) => ($message['role'] ?? '') === 'tool');
 
                 if (! $alreadyConsulted) {
+                    $this->assertSame('required', $request->data()['tool_choice'] ?? null);
+                    $system = collect($request->data()['messages'] ?? [])->first(fn (array $message) => ($message['role'] ?? '') === 'system');
+                    $this->assertStringContainsString('prevalecem sobre o texto do prompt', (string) ($system['content'] ?? ''));
+
                     return $this->openAI([
                         'role' => 'assistant',
                         'content' => null,
@@ -101,6 +105,31 @@ class SiteCatalogTest extends TestCase
                 && ! array_key_exists('tools', $request->data());
         });
         Http::assertNotSent(fn ($request) => str_contains($request->url(), 'miranteedileusaloz.com.br'));
+    }
+
+    public function test_a_greeting_does_not_force_a_catalog_call(): void
+    {
+        config(['openai.api_key' => 'test-key']);
+        $this->tenant(true);
+
+        Http::fake([
+            '*/chat/completions' => $this->openAI([
+                'role' => 'assistant',
+                'content' => 'Olá! Posso ajudar com os eventos.',
+            ]),
+        ]);
+
+        $this->postJson('/api/chat/message', [
+            'message' => 'Olá',
+            'tenant_slug' => 'mirante',
+        ])->assertOk();
+
+        Http::assertSent(function ($request) {
+            return str_contains($request->url(), 'chat/completions')
+                && array_key_exists('tools', $request->data())
+                && ! array_key_exists('tool_choice', $request->data());
+        });
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/api/events'));
     }
 
     public function test_event_detail_uses_the_registered_path_and_hides_author_email(): void
