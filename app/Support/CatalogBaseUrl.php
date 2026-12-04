@@ -17,7 +17,7 @@ class CatalogBaseUrl
             }
 
             if (self::normalize((string) $value) === null) {
-                $fail('Informe a origem do site, sem caminho. Use https, ou http só em localhost e 127.0.0.1.');
+                $fail('Informe a URL do site com https. Pode incluir a pasta, como https://amsilotti.com/amsilotti. Sem parâmetros na URL. http só em localhost e 127.0.0.1.');
             }
         }];
     }
@@ -47,12 +47,39 @@ class CatalogBaseUrl
             return null;
         }
 
-        if ($path !== '' && $path !== '/') {
+        $prefix = self::pathPrefix($path);
+
+        if ($prefix === null) {
             return null;
         }
 
         $port = isset($parts['port']) ? ':'.$parts['port'] : '';
 
-        return $scheme.'://'.$host.$port;
+        return $scheme.'://'.$host.$port.$prefix;
+    }
+
+    private static function pathPrefix(string $path): ?string
+    {
+        if ($path === '' || $path === '/') {
+            return '';
+        }
+
+        $trimmed = rtrim($path, '/');
+
+        if (! str_starts_with($trimmed, '/') || str_contains($trimmed, '//')) {
+            return null;
+        }
+
+        foreach (explode('/', substr($trimmed, 1)) as $segment) {
+            if ($segment === '' || $segment === '.' || $segment === '..') {
+                return null;
+            }
+
+            if (preg_match('/^[A-Za-z0-9._~-]+$/', $segment) !== 1) {
+                return null;
+            }
+        }
+
+        return $trimmed;
     }
 }

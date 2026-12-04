@@ -156,6 +156,13 @@ class TenantCatalogRunner
             return null;
         }
 
+        $basePath = rtrim((string) ($base['path'] ?? ''), '/');
+        $targetPath = (string) ($target['path'] ?? '');
+
+        if ($basePath !== '' && ! str_starts_with($targetPath, $basePath.'/')) {
+            return null;
+        }
+
         return $url;
     }
 
