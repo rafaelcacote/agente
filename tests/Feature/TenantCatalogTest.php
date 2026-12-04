@@ -86,6 +86,40 @@ class TenantCatalogTest extends TestCase
         $this->assertNull($tenant->catalogToken());
     }
 
+    public function test_admin_saves_a_site_that_lives_in_a_folder(): void
+    {
+        $tenant = $this->tenant();
+        $this->login();
+
+        $this->put('/admin/tenants/'.$tenant->id, $this->form($tenant, [
+            'catalog_base_url' => 'https://amsilotti.com/amsilotti/',
+            'catalog_apis_present' => '1',
+            'catalog_apis' => [[
+                'name' => 'listar_agenda',
+                'description' => 'Lista da agenda',
+                'path' => '/api/agent/agenda',
+                'query' => '',
+            ]],
+        ]))->assertRedirect();
+
+        $tenant->refresh();
+        $this->assertSame('https://amsilotti.com/amsilotti', $tenant->catalogBaseUrl());
+
+        foreach ([
+            'https://amsilotti.com/amsilotti/../outro',
+            'https://amsilotti.com/amsilotti?token=1',
+            'https://amsilotti.com/amsilotti#topo',
+            'http://amsilotti.com/amsilotti',
+        ] as $rejected) {
+            $this->put('/admin/tenants/'.$tenant->id, $this->form($tenant, [
+                'catalog_base_url' => $rejected,
+            ]))->assertSessionHasErrors('catalog_base_url');
+        }
+
+        $tenant->refresh();
+        $this->assertSame('https://amsilotti.com/amsilotti', $tenant->catalogBaseUrl());
+    }
+
     public function test_admin_rejects_a_path_outside_the_site_and_a_repeated_name(): void
     {
         $tenant = $this->tenant();
@@ -337,6 +371,70 @@ class TenantCatalogTest extends TestCase
         ])->assertOk();
 
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/api/agent'));
+    }
+
+    public function test_the_agent_calls_the_api_under_the_site_folder(): void
+    {
+        config(['openai.api_key' => 'test-key']);
+
+        $base = 'https://amsilotti.com/amsilotti';
+
+        Tenant::query()->create([
+            'name' => 'Amsilotti',
+            'slug' => 'amsilotti',
+            'system_prompt' => 'Você atende a Amsilotti.',
+            'is_active' => true,
+            'settings' => [
+                'catalog_base_url' => $base,
+                'catalog_apis' => [[
+                    'name' => 'listar_agenda',
+                    'description' => 'Lista da agenda',
+                    'path' => '/api/agent/agenda',
+                    'query' => [],
+                ]],
+            ],
+        ]);
+
+        Http::fake(function ($request) use ($base) {
+            if (str_contains($request->url(), 'chat/completions')) {
+                $alreadyConsulted = collect($request->data()['messages'] ?? [])
+                    ->contains(fn (array $message) => ($message['role'] ?? '') === 'tool');
+
+                if (! $alreadyConsulted) {
+                    return $this->openAI([
+                        'role' => 'assistant',
+                        'content' => null,
+                        'tool_calls' => [[
+                            'id' => 'call_agenda',
+                            'type' => 'function',
+                            'function' => [
+                                'name' => 'listar_agenda',
+                                'arguments' => '{}',
+                            ],
+                        ]],
+                    ]);
+                }
+
+                return $this->openAI([
+                    'role' => 'assistant',
+                    'content' => 'Agenda consultada na pasta.',
+                ]);
+            }
+
+            if ($request->url() === $base.'/api/agent/agenda') {
+                return Http::response(['itens' => []]);
+            }
+
+            return Http::response('inesperado', 500);
+        });
+
+        $this->postJson('/api/chat/message', [
+            'message' => 'O que tem na agenda?',
+            'tenant_slug' => 'amsilotti',
+        ])->assertOk()
+            ->assertJsonPath('data.reply.content', 'Agenda consultada na pasta.');
+
+        Http::assertSent(fn ($request) => $request->url() === $base.'/api/agent/agenda');
     }
 
     private function tenant(): Tenant

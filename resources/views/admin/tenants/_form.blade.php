@@ -34,8 +34,8 @@
 
 <div class="form-group">
     <label for="catalog_base_url">URL do site para consultas</label>
-    <input type="text" id="catalog_base_url" name="catalog_base_url" value="{{ old('catalog_base_url', data_get($tenant->settings, 'catalog_base_url', '')) }}" placeholder="https://www.exemplo.com.br">
-    <div class="hint">Só a origem, sem caminho. No ar, use https://seu-dominio. No teste local, http://127.0.0.1:5173 ou http://localhost:5173. Vazio desliga as consultas.</div>
+    <input type="text" id="catalog_base_url" name="catalog_base_url" value="{{ old('catalog_base_url', data_get($tenant->settings, 'catalog_base_url', '')) }}" placeholder="https://www.exemplo.com.br/pasta">
+    <div class="hint">Endereço de onde as APIs são consultadas. Se o sistema está numa pasta, inclua ela: https://amsilotti.com/amsilotti. Os caminhos abaixo são acrescentados depois, como /api/events. Sem ? na URL. No teste local, http://127.0.0.1:5173 ou http://localhost:5173. Vazio desliga as consultas.</div>
     @error('catalog_base_url')<div class="error">{{ $message }}</div>@enderror
 </div>
 
