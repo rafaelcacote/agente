@@ -18,7 +18,7 @@ class TenantCatalogRunner
 
     public static function instructions(): string
     {
-        return 'Você pode consultar os dados deste cliente apenas com as ferramentas disponíveis. Não invente esses dados. Se a ferramenta devolver erro, diga que não conseguiu consultar agora.';
+        return 'As ferramentas abaixo fazem parte da base deste atendimento. Quando a pessoa perguntar sobre eventos, datas, horários, ingressos, estoque, preços, capacidade ou notícias, chame a ferramenta correspondente antes de responder e use o retorno dela. Esses dados prevalecem sobre o texto do prompt quando houver diferença. Não troque essa consulta por um convite para visitar o site. O link do site entra depois, só para a ação, como emitir ingresso ou fazer login. Se a ferramenta devolver erro, diga que não conseguiu consultar agora.';
     }
 
     /** @return array<int, array<string, mixed>> */

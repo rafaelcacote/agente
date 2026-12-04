@@ -235,7 +235,8 @@ class ChatService
         $response = null;
 
         for ($round = 0; $round < 4; $round++) {
-            $response = $this->openAI->chat($messages, $systemPrompt, $round < 3 ? $tools : []);
+            $choice = $round === 0 && $tools !== [] && $this->asksForLiveData($messages) ? 'required' : null;
+            $response = $this->openAI->chat($messages, $systemPrompt, $round < 3 ? $tools : [], $choice);
             $promptTokens += $response['prompt_tokens'];
             $completionTokens += $response['completion_tokens'];
             $totalTokens += $response['total_tokens'];
@@ -265,6 +266,22 @@ class ChatService
         $response['total_tokens'] = $totalTokens;
 
         return $response;
+    }
+
+    /** @param  array<int, array<string, mixed>>  $messages */
+    private function asksForLiveData(array $messages): bool
+    {
+        $last = '';
+
+        for ($index = count($messages) - 1; $index >= 0; $index--) {
+            if (($messages[$index]['role'] ?? '') === 'user') {
+                $last = mb_strtolower((string) ($messages[$index]['content'] ?? ''));
+
+                break;
+            }
+        }
+
+        return preg_match('/evento|ingresso|hor[aá]rio|not[ií]cia|pre[cç]o|estoque|capacidade|visita|lote|esgotad/u', $last) === 1;
     }
 
     private function persistUserMessage(Conversation $conversation, string $content): Message
