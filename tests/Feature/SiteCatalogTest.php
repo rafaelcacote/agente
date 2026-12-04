@@ -103,7 +103,7 @@ class SiteCatalogTest extends TestCase
         Http::assertNotSent(fn ($request) => str_contains($request->url(), 'miranteedileusaloz.com.br'));
     }
 
-    public function test_ticket_lookup_ignores_events_outside_the_list_and_hides_author_email(): void
+    public function test_event_detail_uses_the_registered_path_and_hides_author_email(): void
     {
         config(['openai.api_key' => 'test-key']);
         $this->tenant(true);
@@ -122,7 +122,7 @@ class SiteCatalogTest extends TestCase
                             [
                                 'id' => 'call_fora',
                                 'type' => 'function',
-                                'function' => ['name' => 'detalhe_evento', 'arguments' => '{"evento_id":99}'],
+                                'function' => ['name' => 'detalhe_evento', 'arguments' => '{"id":99}'],
                             ],
                             [
                                 'id' => 'call_news',
@@ -135,7 +135,7 @@ class SiteCatalogTest extends TestCase
 
                 $combined = $tools->pluck('content')->implode("\n");
                 $this->assertStringNotContainsString('marcuspmira@gmail.com', $combined);
-                $this->assertStringContainsString('Esse evento não está na lista atual.', $combined);
+                $this->assertStringContainsString('Não foi possível consultar agora.', $combined);
                 $this->assertStringContainsString('Jogos Escolares', $combined);
 
                 return $this->openAI([
@@ -172,7 +172,7 @@ class SiteCatalogTest extends TestCase
             'tenant_slug' => 'mirante',
         ])->assertOk();
 
-        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/api/events/99'));
+        Http::assertSent(fn ($request) => $request->url() === $this->site.'/api/events/99');
     }
 
     public function test_sold_out_slot_is_the_one_with_a_message_and_no_tickets(): void
@@ -192,7 +192,7 @@ class SiteCatalogTest extends TestCase
                         'tool_calls' => [[
                             'id' => 'call_tickets',
                             'type' => 'function',
-                            'function' => ['name' => 'ingressos_evento', 'arguments' => '{"evento_id":33}'],
+                            'function' => ['name' => 'ingressos_evento', 'arguments' => '{"id":33}'],
                         ]],
                     ]);
                 }
@@ -247,11 +247,74 @@ class SiteCatalogTest extends TestCase
         ])->assertOk();
 
         $decoded = json_decode((string) $toolBody, true);
-        $this->assertSame(false, $decoded['horarios'][0]['esgotado']);
-        $this->assertSame('', $decoded['horarios'][0]['mensagem']);
-        $this->assertSame(35, $decoded['horarios'][0]['ingressos'][0]['lotes'][0]['quantidade']);
-        $this->assertSame(true, $decoded['horarios'][1]['esgotado']);
-        $this->assertStringNotContainsString('mostrar_esgotado', (string) $toolBody);
+        $this->assertSame('Ingressos esgotados!', $decoded['data'][1]['mensagem']);
+        $this->assertSame([], $decoded['data'][1]['ingressos']);
+        $this->assertSame(35, $decoded['data'][0]['ingressos'][0]['lotes'][0]['quantidade']);
+    }
+
+    public function test_a_site_without_registered_apis_does_not_receive_tools(): void
+    {
+        config(['openai.api_key' => 'test-key']);
+
+        Tenant::query()->create([
+            'name' => 'Mirante',
+            'slug' => 'mirante-sem-api',
+            'system_prompt' => 'Você atende o Mirante.',
+            'is_active' => true,
+            'settings' => ['catalog_base_url' => $this->site],
+        ]);
+
+        Http::preventStrayRequests();
+        Http::fake([
+            '*/chat/completions' => $this->openAI([
+                'role' => 'assistant',
+                'content' => 'Posso ajudar com o que está no prompt.',
+            ]),
+        ]);
+
+        $this->postJson('/api/chat/message', [
+            'message' => 'Quais eventos têm?',
+            'tenant_slug' => 'mirante-sem-api',
+        ])->assertOk();
+
+        Http::assertSent(function ($request) {
+            return str_contains($request->url(), 'chat/completions')
+                && ! array_key_exists('tools', $request->data());
+        });
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'miranteedileusaloz.com.br'));
+    }
+
+    public function test_the_mirante_registration_receives_its_apis(): void
+    {
+        $mirante = Tenant::query()->create([
+            'name' => 'Mirante Edileusa Lóz',
+            'slug' => 'mirante-loz',
+            'system_prompt' => 'Prompt',
+            'is_active' => true,
+            'settings' => ['catalog_base_url' => $this->site],
+        ]);
+
+        $other = Tenant::query()->create([
+            'name' => 'Outro',
+            'slug' => 'outro',
+            'system_prompt' => 'Prompt',
+            'is_active' => true,
+            'settings' => ['catalog_base_url' => 'https://outro.test'],
+        ]);
+
+        $migration = require database_path('migrations/2026_12_04_100000_copy_mirante_apis_into_tenant_settings.php');
+        $migration->up();
+
+        $mirante->refresh();
+        $other->refresh();
+
+        $this->assertSame([
+            '/api/events',
+            '/api/events/{id}',
+            '/api/events/{id}/tickets',
+            '/api/boavista/noticias',
+        ], array_column($mirante->catalogApis(), 'path'));
+        $this->assertSame([], $other->catalogApis());
     }
 
     public function test_admin_saves_the_site_url_and_the_portal_cannot_remove_it(): void
@@ -317,8 +380,42 @@ class SiteCatalogTest extends TestCase
             'slug' => 'mirante',
             'system_prompt' => 'Você atende o Mirante.',
             'is_active' => true,
-            'settings' => $withSite ? ['catalog_base_url' => $this->site] : [],
+            'settings' => $withSite ? [
+                'catalog_base_url' => $this->site,
+                'catalog_apis' => $this->apis(),
+            ] : [],
         ]);
+    }
+
+    /** @return array<int, array{name: string, description: string, path: string, query: array<int, string>}> */
+    private function apis(): array
+    {
+        return [
+            [
+                'name' => 'listar_eventos',
+                'description' => 'Lista os eventos em destaque, com data, horário, local, capacidade e preços.',
+                'path' => '/api/events',
+                'query' => [],
+            ],
+            [
+                'name' => 'detalhe_evento',
+                'description' => 'Endereço, cidade e mapa de um evento. Use o id retornado por listar_eventos.',
+                'path' => '/api/events/{id}',
+                'query' => [],
+            ],
+            [
+                'name' => 'ingressos_evento',
+                'description' => 'Horários, tipos de ingresso, valor e estoque de um evento.',
+                'path' => '/api/events/{id}/tickets',
+                'query' => [],
+            ],
+            [
+                'name' => 'listar_noticias',
+                'description' => 'Notícias da home: título, resumo, data, categoria e URL.',
+                'path' => '/api/boavista/noticias',
+                'query' => [],
+            ],
+        ];
     }
 
     /** @param  array<string, mixed>  $message */

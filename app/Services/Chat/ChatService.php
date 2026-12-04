@@ -5,7 +5,7 @@ namespace App\Services\Chat;
 use App\Models\Conversation;
 use App\Models\Message;
 use App\Models\Tenant;
-use App\Services\Catalog\CatalogToolRunner;
+use App\Services\Catalog\TenantCatalogRunner;
 use App\Services\OpenAI\OpenAIService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -211,15 +211,24 @@ class ChatService
 
     private function completeWithTools(Conversation $conversation, array $messages): array
     {
-        $baseUrl = $conversation->tenant?->catalogBaseUrl();
-        $tools = $baseUrl !== null ? CatalogToolRunner::definitions() : [];
+        $tenant = $conversation->tenant;
+        $baseUrl = $tenant?->catalogBaseUrl();
+        $apis = $tenant?->catalogApis() ?? [];
+        $tools = [];
+        $instructions = '';
+        $runner = null;
+
+        if ($baseUrl !== null && $apis !== []) {
+            $runner = new TenantCatalogRunner($baseUrl, $apis, $tenant?->catalogToken());
+            $tools = $runner->definitions();
+            $instructions = TenantCatalogRunner::instructions();
+        }
+
         $systemPrompt = (string) $conversation->system_prompt;
 
         if ($tools !== []) {
-            $systemPrompt = trim($systemPrompt."\n\n".CatalogToolRunner::instructions());
+            $systemPrompt = trim($systemPrompt."\n\n".$instructions);
         }
-
-        $runner = new CatalogToolRunner($baseUrl ?? '');
         $promptTokens = 0;
         $completionTokens = 0;
         $totalTokens = 0;
@@ -245,7 +254,7 @@ class ChatService
                 $messages[] = [
                     'role' => 'tool',
                     'tool_call_id' => (string) ($call['id'] ?? ''),
-                    'content' => $runner->run($call),
+                    'content' => $runner !== null ? $runner->run($call) : '{"erro":"Consulta não disponível."}',
                 ];
             }
         }

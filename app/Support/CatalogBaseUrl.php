@@ -17,7 +17,7 @@ class CatalogBaseUrl
             }
 
             if (self::normalize((string) $value) === null) {
-                $fail('Informe a origem https do site, sem caminho.');
+                $fail('Informe a origem do site, sem caminho. Use https, ou http só em localhost e 127.0.0.1.');
             }
         }];
     }
@@ -37,8 +37,13 @@ class CatalogBaseUrl
         $scheme = strtolower((string) ($parts['scheme'] ?? ''));
         $host = strtolower((string) ($parts['host'] ?? ''));
         $path = (string) ($parts['path'] ?? '');
+        $loopback = in_array($host, ['localhost', '127.0.0.1'], true);
 
-        if ($scheme !== 'https' || $host === '' || isset($parts['user']) || isset($parts['pass']) || isset($parts['query']) || isset($parts['fragment'])) {
+        if (! in_array($scheme, ['http', 'https'], true) || $host === '' || isset($parts['user']) || isset($parts['pass']) || isset($parts['query']) || isset($parts['fragment'])) {
+            return null;
+        }
+
+        if ($scheme === 'http' && ! $loopback) {
             return null;
         }
 
@@ -48,6 +53,6 @@ class CatalogBaseUrl
 
         $port = isset($parts['port']) ? ':'.$parts['port'] : '';
 
-        return 'https://'.$host.$port;
+        return $scheme.'://'.$host.$port;
     }
 }

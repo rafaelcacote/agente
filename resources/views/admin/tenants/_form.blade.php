@@ -34,10 +34,12 @@
 
 <div class="form-group">
     <label for="catalog_base_url">URL do site para consultas</label>
-    <input type="url" id="catalog_base_url" name="catalog_base_url" value="{{ old('catalog_base_url', $tenant->settings['catalog_base_url'] ?? '') }}" placeholder="https://www.exemplo.com.br">
-    <div class="hint">Origem https, sem caminho. O agente consulta eventos, horários e notícias desse site. Vazio desliga as consultas.</div>
+    <input type="text" id="catalog_base_url" name="catalog_base_url" value="{{ old('catalog_base_url', data_get($tenant->settings, 'catalog_base_url', '')) }}" placeholder="https://www.exemplo.com.br">
+    <div class="hint">Só a origem, sem caminho. No ar, use https://seu-dominio. No teste local, http://127.0.0.1:5173 ou http://localhost:5173. Vazio desliga as consultas.</div>
     @error('catalog_base_url')<div class="error">{{ $message }}</div>@enderror
 </div>
+
+@include('admin.tenants._apis')
 
 <div class="form-group">
     <label for="monthly_token_quota">Cota mensal de tokens</label>

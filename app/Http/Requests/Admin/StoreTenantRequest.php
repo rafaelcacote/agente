@@ -8,6 +8,8 @@ use Illuminate\Validation\Rule;
 
 class StoreTenantRequest extends FormRequest
 {
+    use ValidatesCatalogApis;
+
     public function authorize(): bool
     {
         return true;
@@ -25,6 +27,13 @@ class StoreTenantRequest extends FormRequest
             'widget_greeting' => ['nullable', 'string', 'max:500'],
             'monthly_token_quota' => ['nullable', 'integer', 'min:1', 'max:100000000'],
             'catalog_base_url' => CatalogBaseUrl::rule(),
+            'catalog_token' => ['nullable', 'string', 'max:500', 'regex:/^[\x21-\x7E]*$/'],
+            'catalog_apis_present' => ['sometimes', 'boolean'],
+            'catalog_apis' => ['nullable', 'array', 'max:30'],
+            'catalog_apis.*.name' => ['nullable', 'string', 'max:64'],
+            'catalog_apis.*.description' => ['nullable', 'string', 'max:300'],
+            'catalog_apis.*.path' => ['nullable', 'string', 'max:200'],
+            'catalog_apis.*.query' => ['nullable', 'string', 'max:500'],
         ];
     }
 }
