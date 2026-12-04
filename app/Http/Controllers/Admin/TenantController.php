@@ -7,6 +7,7 @@ use App\Http\Requests\Admin\StoreTenantRequest;
 use App\Http\Requests\Admin\UpdateTenantRequest;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Support\CatalogApis;
 use App\Support\CatalogBaseUrl;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -158,6 +159,26 @@ class TenantController extends Controller
             unset($settings['catalog_base_url']);
         } else {
             $settings['catalog_base_url'] = $catalogBaseUrl;
+        }
+
+        if ($request->exists('catalog_token')) {
+            $token = CatalogApis::token(is_string($request->input('catalog_token')) ? $request->input('catalog_token') : null);
+
+            if ($token === null) {
+                unset($settings['catalog_token']);
+            } else {
+                $settings['catalog_token'] = $token;
+            }
+        }
+
+        if ($request->boolean('catalog_apis_present') || $request->exists('catalog_apis')) {
+            $apis = $request->input('catalog_apis_normalized', []);
+
+            if (! is_array($apis) || $apis === []) {
+                unset($settings['catalog_apis']);
+            } else {
+                $settings['catalog_apis'] = array_values($apis);
+            }
         }
 
         return [

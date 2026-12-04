@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Services\Cors\AllowedOriginRegistry;
 use App\Support\AllowedOrigin;
+use App\Support\CatalogApis;
 use App\Support\CatalogBaseUrl;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -75,6 +76,23 @@ class Tenant extends Model
         $url = $this->settings['catalog_base_url'] ?? null;
 
         return is_string($url) ? CatalogBaseUrl::normalize($url) : null;
+    }
+
+    /**
+     * Consultas cadastradas neste tenant. Lista vazia desliga as consultas.
+     *
+     * @return array<int, array{name: string, description: string, path: string, query: array<int, string>}>
+     */
+    public function catalogApis(): array
+    {
+        return CatalogApis::onlyValid($this->settings['catalog_apis'] ?? null);
+    }
+
+    public function catalogToken(): ?string
+    {
+        $token = $this->settings['catalog_token'] ?? null;
+
+        return is_string($token) ? CatalogApis::token($token) : null;
     }
 
     public function monthlyTokenQuota(): ?int
