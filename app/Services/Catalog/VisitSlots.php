@@ -137,6 +137,175 @@ final class VisitSlots
         return $this->encode($this->withInstructions($data, $extra));
     }
 
+    public function reply(string $json, ?string $today = null, ?string $site = null): ?string
+    {
+        $data = json_decode($json, true);
+
+        if (! is_array($data) || array_key_exists('erro', $data)) {
+            return null;
+        }
+
+        $events = $this->eventsWithGrade($data);
+
+        if ($events === []) {
+            if (! isset($data['horarios']) || ! is_array($data['horarios'])) {
+                return null;
+            }
+
+            return $this->gradeText(null, null, $data['horarios'], (int) ($data['horarios_encerrados_omitidos'] ?? 0), $data['horarios_aviso'] ?? null, $today, $site);
+        }
+
+        $blocks = [];
+
+        foreach ($events as $event) {
+            $blocks[] = $this->gradeText(
+                is_string($event['nome'] ?? null) ? $event['nome'] : null,
+                $this->eventDay($event),
+                is_array($event['horarios'] ?? null) ? $event['horarios'] : [],
+                (int) ($event['horarios_encerrados_omitidos'] ?? 0),
+                $event['horarios_aviso'] ?? null,
+                $today,
+                $site,
+            );
+        }
+
+        return implode("\n\n", $blocks);
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<int, array<string, mixed>>
+     */
+    private function eventsWithGrade(array $data): array
+    {
+        $list = $data['data'] ?? null;
+
+        if (! is_array($list)) {
+            return [];
+        }
+
+        $events = [];
+
+        foreach ($list as $event) {
+            if (is_array($event) && array_key_exists('horarios', $event)) {
+                $events[] = $event;
+            }
+        }
+
+        return $events;
+    }
+
+    /**
+     * @param  array<int, mixed>  $horarios
+     */
+    private function gradeText(?string $name, ?string $day, array $horarios, int $encerrados, mixed $aviso, ?string $today, ?string $site): string
+    {
+        $lines = [$this->gradeHeading($name, $day, $today)];
+
+        if ($horarios === [] && is_string($aviso) && str_contains($aviso, 'Não foi possível')) {
+            $lines[] = 'Não consegui consultar a grade de horários agora.';
+            $this->pushSite($lines, $name, $site);
+
+            return implode("\n", $lines);
+        }
+
+        $open = [];
+        $soldOut = [];
+        $closed = [];
+
+        foreach ($horarios as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+
+            $time = trim((string) ($row['horario'] ?? ''));
+
+            if ($time === '') {
+                continue;
+            }
+
+            $status = (string) ($row['situacao'] ?? '');
+
+            if ($status === 'disponivel') {
+                $open[] = '- '.$time.' — '.$this->spots((int) ($row['vagas'] ?? 0));
+            } elseif ($status === 'em_andamento') {
+                $open[] = '- '.$time.' — em andamento, '.$this->minutes((int) ($row['minutos_restantes'] ?? 0)).', '.$this->spots((int) ($row['vagas'] ?? 0));
+            } elseif ($status === 'esgotado') {
+                $soldOut[] = '- '.$time;
+            } elseif ($status === 'nao_liberado') {
+                $closed[] = '- '.$time;
+            }
+        }
+
+        if ($open === [] && $soldOut === [] && $closed === []) {
+            $lines[] = $encerrados > 0
+                ? 'Os horários deste dia já encerraram.'
+                : 'Não há turnos cadastrados para esta data.';
+        } else {
+            if ($open === []) {
+                $lines[] = 'Não há horário com vaga neste período.';
+            } else {
+                $lines[] = 'Com vaga:';
+                array_push($lines, ...$open);
+            }
+
+            if ($soldOut !== []) {
+                $lines[] = 'Esgotados:';
+                array_push($lines, ...$soldOut);
+            }
+
+            if ($closed !== []) {
+                $lines[] = 'Ainda não liberados:';
+                array_push($lines, ...$closed);
+            }
+        }
+
+        if ($encerrados > 0 && ($open !== [] || $soldOut !== [] || $closed !== [])) {
+            $lines[] = 'Horários que já encerraram ficaram de fora.';
+        }
+
+        $this->pushSite($lines, $name, $site);
+
+        return implode("\n", $lines);
+    }
+
+    private function gradeHeading(?string $name, ?string $day, ?string $today): string
+    {
+        $when = $day !== null && $day === $today
+            ? 'Hoje, '.SameDayRecords::label($day)
+            : ($day !== null ? SameDayRecords::label($day) : 'Horários');
+
+        if ($name === null || $name === '') {
+            return $when;
+        }
+
+        return $when.' — '.$name;
+    }
+
+    /** @param  array<int, string>  $lines */
+    private function pushSite(array &$lines, ?string $name, ?string $site): void
+    {
+        $site = is_string($site) ? rtrim($site, '/') : '';
+
+        if ($name !== null && preg_match('/gratuit/iu', $name) === 1) {
+            $lines[] = 'A entrada é gratuita.';
+        }
+
+        if ($site !== '') {
+            $lines[] = 'Garanta o seu horário: '.$site;
+        }
+    }
+
+    private function spots(int $spots): string
+    {
+        return $spots === 1 ? '1 vaga' : $spots.' vagas';
+    }
+
+    private function minutes(int $minutes): string
+    {
+        return $minutes === 1 ? 'falta 1 minuto' : 'faltam '.$minutes.' minutos';
+    }
+
     /**
      * @param  array<int, mixed>  $sectors
      * @return array{sectors: array<int, mixed>, horarios: array<int, array<string, int|string>>, encerrados: int, outros: array<int, array<string, int|string>>}

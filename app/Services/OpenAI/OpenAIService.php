@@ -49,11 +49,12 @@ class OpenAIService
      * @param  array  $messages  Array no formato [['role' => '...', 'content' => '...']]
      * @param  string|null  $systemPrompt  Instrução de sistema (sobrescreve o padrão da config)
      * @param  array<int, array<string, mixed>>  $tools
+     * @param  string|array<string, mixed>|null  $toolChoice
      * @return array{content: ?string, tool_calls: array, assistant_message: array, model: string, prompt_tokens: int, completion_tokens: int, total_tokens: int, raw: array}
      *
      * @throws RuntimeException em caso de falha na API
      */
-    public function chat(array $messages, ?string $systemPrompt = null, array $tools = [], ?string $toolChoice = null): array
+    public function chat(array $messages, ?string $systemPrompt = null, array $tools = [], string|array|null $toolChoice = null): array
     {
         if ($this->apiKey === '') {
             throw new RuntimeException('OPENAI_API_KEY não configurada no .env');
@@ -98,7 +99,11 @@ class OpenAIService
     // Métodos privados
     // -------------------------------------------------------------------------
 
-    private function buildPayload(array $messages, ?string $systemPrompt, array $tools, ?string $toolChoice = null): array
+    /**
+     * @param  string|array<string, mixed>|null  $toolChoice
+     * @return array<string, mixed>
+     */
+    private function buildPayload(array $messages, ?string $systemPrompt, array $tools, string|array|null $toolChoice = null): array
     {
         $systemInstruction = $systemPrompt ?? config('openai.system_prompt');
 

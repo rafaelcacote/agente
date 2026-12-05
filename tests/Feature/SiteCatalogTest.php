@@ -302,6 +302,7 @@ class SiteCatalogTest extends TestCase
                     if ($tool === null) {
                         $system = collect($request->data()['messages'] ?? [])->first(fn (array $message) => ($message['role'] ?? '') === 'system');
                         $this->assertStringContainsString('Agora são 17:10', (string) ($system['content'] ?? ''));
+                        $this->assertSame('listar_eventos', $request->data()['tool_choice']['function']['name'] ?? null);
 
                         return $this->openAI([
                             'role' => 'assistant',
@@ -318,7 +319,7 @@ class SiteCatalogTest extends TestCase
 
                     return $this->openAI([
                         'role' => 'assistant',
-                        'content' => 'Segue a grade de hoje.',
+                        'content' => 'Não há compromissos para hoje, 05/12/2026.',
                     ]);
                 }
 
@@ -366,10 +367,10 @@ class SiteCatalogTest extends TestCase
                 return Http::response('inesperado', 500);
             });
 
-            $this->postJson('/api/chat/message', [
-                'message' => 'Temos horários de eventos para hoje?',
+            $reply = $this->postJson('/api/chat/message', [
+                'message' => 'quais os horarios tem disponiveis para hoje?',
                 'tenant_slug' => 'mirante',
-            ])->assertOk();
+            ])->assertOk()->json('data.reply.content');
         } finally {
             Carbon::setTestNow();
         }
@@ -387,6 +388,12 @@ class SiteCatalogTest extends TestCase
         $this->assertStringNotContainsString('15:00', (string) $toolBody);
         $this->assertStringNotContainsString('16:00', (string) $toolBody);
         $this->assertStringNotContainsString('Fetec', (string) $toolBody);
+        $this->assertStringContainsString('Hoje, 05/12/2026', (string) $reply);
+        $this->assertStringContainsString('18:30 — 35 vagas', (string) $reply);
+        $this->assertStringContainsString("Esgotados:\n- 17:00", (string) $reply);
+        $this->assertStringContainsString("Ainda não liberados:\n- 17:30", (string) $reply);
+        $this->assertStringNotContainsString('Não há compromissos', (string) $reply);
+        $this->assertStringNotContainsString('15:00', (string) $reply);
         Http::assertSent(fn ($request) => $request->url() === $this->site.'/api/events/116/tickets');
         Http::assertNotSent(fn ($request) => $request->url() === $this->site.'/api/events/117/tickets');
     }

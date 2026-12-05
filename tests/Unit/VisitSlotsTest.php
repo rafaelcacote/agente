@@ -90,6 +90,31 @@ class VisitSlotsTest extends TestCase
         $this->assertStringContainsString('somente os itens de horarios', $result['como_responder_horarios']);
     }
 
+    public function test_the_reply_lists_open_sold_out_and_unreleased_slots(): void
+    {
+        $now = Carbon::parse('2026-12-05 17:10:00', 'America/Manaus');
+        $json = json_encode([
+            'data' => [[
+                'id' => 116,
+                'nome' => 'Visitação - INGRESSO GRATUITO',
+                'data_inicio' => '2026-12-05',
+                'hora_inicio' => '15:00:00',
+                'hora_fim' => '20:30:00',
+            ]],
+        ]);
+
+        $attached = (new VisitSlots)->attachToEvents((string) $json, fn (): string => $this->tickets(), $now, '2026-12-05');
+        $reply = (new VisitSlots)->reply($attached, '2026-12-05', 'https://www.miranteedileusaloz.com.br');
+
+        $this->assertStringContainsString('Hoje, 05/12/2026 — Visitação - INGRESSO GRATUITO', (string) $reply);
+        $this->assertStringContainsString('18:30 — 35 vagas', (string) $reply);
+        $this->assertStringContainsString("Esgotados:\n- 17:00", (string) $reply);
+        $this->assertStringContainsString("Ainda não liberados:\n- 17:30", (string) $reply);
+        $this->assertStringContainsString('A entrada é gratuita.', (string) $reply);
+        $this->assertStringNotContainsString('15:00', (string) $reply);
+        $this->assertStringNotContainsString('16:00', (string) $reply);
+    }
+
     private function tickets(): string
     {
         $slot = function (string $time, ?string $message, int $quantity): array {
