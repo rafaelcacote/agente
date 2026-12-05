@@ -243,7 +243,7 @@ class ChatService
         $response = null;
 
         for ($round = 0; $round < 4; $round++) {
-            $choice = $round === 0 && $tools !== [] && $this->asksForLiveData($messages) ? 'required' : null;
+            $choice = $tools !== [] ? $this->toolChoice($runner, $messages, $round) : null;
             $response = $this->openAI->chat($messages, $systemPrompt, $round < 3 ? $tools : [], $choice);
             $promptTokens += $response['prompt_tokens'];
             $completionTokens += $response['completion_tokens'];
@@ -292,8 +292,15 @@ class ChatService
 
         $response['content'] = $response['content'] ?: 'Não consegui consultar os dados do site agora.';
 
-        if ($askedToday && ! $sawToday && ($sawOtherDay || $sawEmpty)) {
-            $response['content'] = 'Não há compromissos para hoje, '.SameDayRecords::label($today).'.';
+        $visitHours = $this->asksForVisitHours($messages);
+        $grade = $visitHours ? $this->visitGrade($messages, $today, $baseUrl) : null;
+
+        if (is_string($grade)) {
+            $response['content'] = $grade;
+        } elseif ($askedToday && ! $sawToday && ($sawOtherDay || $sawEmpty)) {
+            $response['content'] = $visitHours
+                ? 'Não há visitação com horários para hoje, '.SameDayRecords::label($today).'.'
+                : 'Não há compromissos para hoje, '.SameDayRecords::label($today).'.';
         }
         $response['prompt_tokens'] = $promptTokens;
         $response['completion_tokens'] = $completionTokens;
@@ -350,6 +357,47 @@ class ChatService
         }
 
         return $content;
+    }
+
+    /** @return string|array<string, mixed>|null */
+    private function toolChoice(?TenantCatalogRunner $runner, array $messages, int $round): string|array|null
+    {
+        if ($round !== 0 || $runner === null || ! $this->asksForLiveData($messages)) {
+            return null;
+        }
+
+        if ($this->asksForVisitHours($messages) && $runner->has('listar_eventos')) {
+            return ['type' => 'function', 'function' => ['name' => 'listar_eventos']];
+        }
+
+        return 'required';
+    }
+
+    /** @param  array<int, array<string, mixed>>  $messages */
+    private function visitGrade(array $messages, string $today, ?string $site): ?string
+    {
+        $slots = new VisitSlots;
+        $grade = null;
+
+        foreach ($messages as $message) {
+            if (($message['role'] ?? '') !== 'tool') {
+                continue;
+            }
+
+            $formatted = $slots->reply((string) ($message['content'] ?? ''), $today, $site);
+
+            if ($formatted !== null) {
+                $grade = $formatted;
+            }
+        }
+
+        return $grade;
+    }
+
+    /** @param  array<int, array<string, mixed>>  $messages */
+    private function asksForVisitHours(array $messages): bool
+    {
+        return preg_match('/hor[aá]rio|dispon[ií]v|esgotad|ingresso/u', $this->lastUserText($messages)) === 1;
     }
 
     /** @param  array<int, array<string, mixed>>  $messages */
