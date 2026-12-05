@@ -74,15 +74,16 @@ class TenantPromptTest extends TestCase
         $recorded = Http::recorded();
         $this->assertCount(2, $recorded);
 
-        $this->assertSame(
+        $this->assertStringStartsWith(
             'PROMPT-LOJA-A. Fale apenas como a loja A.',
             $recorded[0][0]->data()['messages'][0]['content'],
         );
+        $this->assertStringContainsString('A data de hoje é', $recorded[0][0]->data()['messages'][0]['content']);
         $this->assertSame(
             'qual o prazo?',
             $recorded[0][0]->data()['messages'][1]['content'],
         );
-        $this->assertSame(
+        $this->assertStringStartsWith(
             'PROMPT-LOJA-B. Fale apenas como a loja B.',
             $recorded[1][0]->data()['messages'][0]['content'],
         );

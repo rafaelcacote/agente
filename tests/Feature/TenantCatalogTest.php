@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Tenant;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -314,6 +315,176 @@ class TenantCatalogTest extends TestCase
 
         Http::assertSent(fn ($request) => $request->url() === $this->site.'/api/agent/agenda?status=aberta');
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/api/events'));
+    }
+
+    public function test_a_question_about_today_does_not_list_appointments_from_another_day(): void
+    {
+        config([
+            'openai.api_key' => 'test-key',
+            'openai.timezone' => 'America/Manaus',
+        ]);
+        Carbon::setTestNow(Carbon::parse('2026-12-04 08:00:00', 'America/Manaus'));
+
+        try {
+            Tenant::query()->create([
+                'name' => 'Escritório',
+                'slug' => 'escritorio',
+                'system_prompt' => 'Você atende o escritório.',
+                'is_active' => true,
+                'settings' => [
+                    'catalog_base_url' => $this->site,
+                    'catalog_apis' => [[
+                        'name' => 'listar_agenda',
+                        'description' => 'Lista da agenda',
+                        'path' => '/api/agent/agenda',
+                        'query' => ['data'],
+                    ]],
+                ],
+            ]);
+
+            Http::fake(function ($request) {
+                if (str_contains($request->url(), 'chat/completions')) {
+                    $alreadyConsulted = collect($request->data()['messages'] ?? [])
+                        ->contains(fn (array $message) => ($message['role'] ?? '') === 'tool');
+
+                    if (! $alreadyConsulted) {
+                        $system = collect($request->data()['messages'] ?? [])
+                            ->first(fn (array $message) => ($message['role'] ?? '') === 'system');
+                        $this->assertStringContainsString('04/12/2026', (string) ($system['content'] ?? ''));
+                        $this->assertStringContainsString('2026-12-04', (string) ($system['content'] ?? ''));
+                        $this->assertSame('required', $request->data()['tool_choice'] ?? null);
+
+                        $dataFilter = collect($request->data()['tools'] ?? [])
+                            ->first(fn (array $tool) => ($tool['function']['name'] ?? '') === 'listar_agenda');
+                        $this->assertStringContainsString(
+                            '2026-12-04',
+                            (string) ($dataFilter['function']['parameters']['properties']['data']['description'] ?? '')
+                        );
+
+                        return $this->openAI([
+                            'role' => 'assistant',
+                            'content' => null,
+                            'tool_calls' => [[
+                                'id' => 'call_agenda',
+                                'type' => 'function',
+                                'function' => [
+                                    'name' => 'listar_agenda',
+                                    'arguments' => '{}',
+                                ],
+                            ]],
+                        ]);
+                    }
+
+                    $tool = collect($request->data()['messages'] ?? [])
+                        ->first(fn (array $message) => ($message['role'] ?? '') === 'tool');
+                    $this->assertStringContainsString('Nenhum compromisso em 04/12/2026', (string) ($tool['content'] ?? ''));
+                    $this->assertStringNotContainsString('0228076', (string) ($tool['content'] ?? ''));
+
+                    return $this->openAI([
+                        'role' => 'assistant',
+                        'content' => 'Você tem compromissos para hoje, 28/01/2027.',
+                    ]);
+                }
+
+                if ($request->url() === $this->site.'/api/agent/agenda') {
+                    return Http::response([
+                        'itens' => [[
+                            'tipo' => 'Vistoria',
+                            'processo' => '0228076-64.2026.8.04.1000',
+                            'data' => '28/01/2027',
+                            'hora' => '11:30',
+                        ]],
+                    ]);
+                }
+
+                return Http::response('inesperado', 500);
+            });
+
+            $this->postJson('/api/chat/message', [
+                'message' => 'tenho algum compromisso para hoje?',
+                'tenant_slug' => 'escritorio',
+            ])->assertOk()
+                ->assertJsonPath('data.reply.content', 'Não há compromissos para hoje, 04/12/2026.');
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_upcoming_appointments_are_not_cut_down_to_today(): void
+    {
+        config([
+            'openai.api_key' => 'test-key',
+            'openai.timezone' => 'America/Manaus',
+        ]);
+        Carbon::setTestNow(Carbon::parse('2026-12-04 08:00:00', 'America/Manaus'));
+
+        try {
+            Tenant::query()->create([
+                'name' => 'Escritório',
+                'slug' => 'escritorio',
+                'system_prompt' => 'Você atende o escritório.',
+                'is_active' => true,
+                'settings' => [
+                    'catalog_base_url' => $this->site,
+                    'catalog_apis' => [[
+                        'name' => 'listar_agenda',
+                        'description' => 'Lista da agenda',
+                        'path' => '/api/agent/agenda',
+                        'query' => [],
+                    ]],
+                ],
+            ]);
+
+            Http::fake(function ($request) {
+                if (str_contains($request->url(), 'chat/completions')) {
+                    $alreadyConsulted = collect($request->data()['messages'] ?? [])
+                        ->contains(fn (array $message) => ($message['role'] ?? '') === 'tool');
+
+                    if (! $alreadyConsulted) {
+                        return $this->openAI([
+                            'role' => 'assistant',
+                            'content' => null,
+                            'tool_calls' => [[
+                                'id' => 'call_agenda',
+                                'type' => 'function',
+                                'function' => [
+                                    'name' => 'listar_agenda',
+                                    'arguments' => '{}',
+                                ],
+                            ]],
+                        ]);
+                    }
+
+                    $tool = collect($request->data()['messages'] ?? [])
+                        ->first(fn (array $message) => ($message['role'] ?? '') === 'tool');
+                    $this->assertStringContainsString('28/01/2027', (string) ($tool['content'] ?? ''));
+
+                    return $this->openAI([
+                        'role' => 'assistant',
+                        'content' => 'A próxima vistoria é em 28/01/2027.',
+                    ]);
+                }
+
+                if ($request->url() === $this->site.'/api/agent/agenda') {
+                    return Http::response([
+                        'itens' => [[
+                            'tipo' => 'Vistoria',
+                            'data' => '28/01/2027',
+                        ]],
+                    ]);
+                }
+
+                return Http::response('inesperado', 500);
+            });
+
+            $this->postJson('/api/chat/message', [
+                'message' => 'quais os próximos compromissos?',
+                'tenant_slug' => 'escritorio',
+            ])->assertOk()
+                ->assertJsonPath('data.reply.content', 'A próxima vistoria é em 28/01/2027.');
+        } finally {
+            Carbon::setTestNow();
+        }
     }
 
     public function test_a_tool_cannot_leave_the_registered_path(): void

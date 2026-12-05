@@ -5,6 +5,7 @@ namespace App\Services\Chat;
 use App\Models\Conversation;
 use App\Models\Message;
 use App\Models\Tenant;
+use App\Services\Catalog\SameDayRecords;
 use App\Services\Catalog\TenantCatalogRunner;
 use App\Services\OpenAI\OpenAIService;
 use Illuminate\Support\Facades\DB;
@@ -217,14 +218,20 @@ class ChatService
         $tools = [];
         $instructions = '';
         $runner = null;
+        $today = SameDayRecords::today();
+        $records = new SameDayRecords;
+        $askedToday = $this->asksForToday($messages);
+        $sawToday = false;
+        $sawOtherDay = false;
+        $sawEmpty = false;
 
         if ($baseUrl !== null && $apis !== []) {
-            $runner = new TenantCatalogRunner($baseUrl, $apis, $tenant?->catalogToken());
+            $runner = new TenantCatalogRunner($baseUrl, $apis, $tenant?->catalogToken(), $today);
             $tools = $runner->definitions();
             $instructions = TenantCatalogRunner::instructions();
         }
 
-        $systemPrompt = (string) $conversation->system_prompt;
+        $systemPrompt = trim((string) $conversation->system_prompt."\n\n".$this->todayClause($today));
 
         if ($tools !== []) {
             $systemPrompt = trim($systemPrompt."\n\n".$instructions);
@@ -252,15 +259,33 @@ class ChatService
                     continue;
                 }
 
+                $content = $runner !== null ? $runner->run($call) : '{"erro":"Consulta não disponível."}';
+
+                if ($askedToday && $records->hasDates($content)) {
+                    if ($records->containsDay($content, $today)) {
+                        $sawToday = true;
+                    } else {
+                        $sawOtherDay = true;
+                    }
+
+                    $content = $records->restrict($content, $today);
+                } elseif ($askedToday && $records->isEmptySchedule($content)) {
+                    $sawEmpty = true;
+                }
+
                 $messages[] = [
                     'role' => 'tool',
                     'tool_call_id' => (string) ($call['id'] ?? ''),
-                    'content' => $runner !== null ? $runner->run($call) : '{"erro":"Consulta não disponível."}',
+                    'content' => $content,
                 ];
             }
         }
 
         $response['content'] = $response['content'] ?: 'Não consegui consultar os dados do site agora.';
+
+        if ($askedToday && ! $sawToday && ($sawOtherDay || $sawEmpty)) {
+            $response['content'] = 'Não há compromissos para hoje, '.SameDayRecords::label($today).'.';
+        }
         $response['prompt_tokens'] = $promptTokens;
         $response['completion_tokens'] = $completionTokens;
         $response['total_tokens'] = $totalTokens;
@@ -268,20 +293,48 @@ class ChatService
         return $response;
     }
 
+    private function todayClause(string $today): string
+    {
+        $label = SameDayRecords::label($today);
+
+        return "A data de hoje é {$label} ({$today}). Use esta data quando a pessoa disser hoje. "
+            ."Se ela pedir compromissos, agenda ou vistorias de hoje, chame a ferramenta e considere somente registros de {$today}. "
+            ."Se a consulta não trouxer registro nessa data, diga que não há compromisso para hoje. "
+            ."Não apresente registro de outra data como se fosse hoje. "
+            ."Se uma resposta anterior fez isso, descarte essa lista e use somente a consulta atual. "
+            ."Se a ferramenta tiver filtro de data, envie {$today}.";
+    }
+
+    /** @param  array<int, array<string, mixed>>  $messages */
+    private function asksForToday(array $messages): bool
+    {
+        $last = $this->lastUserText($messages);
+
+        if (preg_match('/\bhoje\b/u', $last) !== 1) {
+            return false;
+        }
+
+        return preg_match('/\bamanh[aã]\b|\bsemana\b|\be os pr[oó]xim|\btamb[eé]m os pr[oó]xim/u', $last) !== 1;
+    }
+
     /** @param  array<int, array<string, mixed>>  $messages */
     private function asksForLiveData(array $messages): bool
     {
-        $last = '';
+        $last = $this->lastUserText($messages);
 
+        return preg_match('/evento|ingresso|hor[aá]rio|not[ií]cia|pre[cç]o|estoque|capacidade|visita|lote|esgotad|agenda|compromisso|vistoria|per[ií]cia|\bhoje\b/u', $last) === 1;
+    }
+
+    /** @param  array<int, array<string, mixed>>  $messages */
+    private function lastUserText(array $messages): string
+    {
         for ($index = count($messages) - 1; $index >= 0; $index--) {
             if (($messages[$index]['role'] ?? '') === 'user') {
-                $last = mb_strtolower((string) ($messages[$index]['content'] ?? ''));
-
-                break;
+                return mb_strtolower((string) ($messages[$index]['content'] ?? ''));
             }
         }
 
-        return preg_match('/evento|ingresso|hor[aá]rio|not[ií]cia|pre[cç]o|estoque|capacidade|visita|lote|esgotad/u', $last) === 1;
+        return '';
     }
 
     private function persistUserMessage(Conversation $conversation, string $content): Message
