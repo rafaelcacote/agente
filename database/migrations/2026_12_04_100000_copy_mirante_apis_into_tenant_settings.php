@@ -49,7 +49,7 @@ return new class extends Migration
         return [
             [
                 'name' => 'listar_eventos',
-                'description' => 'Lista os eventos em destaque, com data, horário, local, capacidade e preços. Capacidade e ocupação vêm em estatisticas.',
+                'description' => 'Lista os eventos com data e local. hora_inicio e hora_fim não são os turnos com vaga. A grade fica no campo horarios: disponível, esgotado ou não liberado.',
                 'path' => '/api/events',
                 'query' => [],
             ],
@@ -61,7 +61,7 @@ return new class extends Migration
             ],
             [
                 'name' => 'ingressos_evento',
-                'description' => 'Horários, tipos de ingresso, valor e estoque de um evento. Horário esgotado: mensagem preenchida e sem ingressos. Valor 0 é gratuito.',
+                'description' => 'Turnos e vagas de um evento. Com mensagem e sem ingressos: esgotado. Sem mensagem e sem ingressos: não liberado. Quantidade maior que zero: disponível. Valor 0 é gratuito; não fale de preço. Turno já encerrado não entra na lista.',
                 'path' => '/api/events/{id}/tickets',
                 'query' => [],
             ],

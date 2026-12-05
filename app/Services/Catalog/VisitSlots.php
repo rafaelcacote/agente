@@ -1,0 +1,464 @@
+<?php
+
+namespace App\Services\Catalog;
+
+use Illuminate\Support\Carbon;
+
+/**
+ * Transforma a grade bruta de ingressos em turnos com situação.
+ * Horário já encerrado no dia de hoje sai da lista: a permanência de cada turno é 20 minutos.
+ */
+final class VisitSlots
+{
+    private const PERMANENCIA_MINUTOS = 20;
+
+    public const COMO = 'Liste somente os itens de horarios. Cada um tem horario e situacao: disponivel (há vaga; informe vagas), em_andamento (o turno começou e ainda há vaga; informe vagas e minutos_restantes), esgotado (sem vaga) ou nao_liberado (ainda não abriu para reserva). Comece pelos que têm vaga. Se houver, diga em seguida quais estão esgotados e quais não foram liberados. Não cite horário ausente dessa lista, nem os que já encerraram. Não descreva a visitação como um intervalo único e não use totais do dia como vagas de um turno. Não fale de preço. Se horarios vier vazio, diga que não há turno com vaga nesse período.';
+
+    /**
+     * @param  callable(int): string  $ticketsFor
+     */
+    public function attachToEvents(string $json, callable $ticketsFor, Carbon $now, string $today): string
+    {
+        $data = json_decode($json, true);
+
+        if (! is_array($data) || array_key_exists('erro', $data)) {
+            return $json;
+        }
+
+        $listKey = $this->listKey($data);
+
+        if ($listKey === null) {
+            return $json;
+        }
+
+        $events = $data[$listKey];
+        $changed = false;
+        $fetched = 0;
+
+        foreach ($events as $index => $event) {
+            if (! is_array($event) || ! $this->isEvent($event)) {
+                continue;
+            }
+
+            if ($fetched >= 8) {
+                $events[$index]['horarios_aviso'] = 'Os horários deste evento não foram consultados agora.';
+                $changed = true;
+
+                continue;
+            }
+
+            $fetched++;
+            $ticketJson = $ticketsFor((int) $event['id']);
+            $tickets = json_decode($ticketJson, true);
+
+            if (! is_array($tickets) || array_key_exists('erro', $tickets)) {
+                $events[$index]['horarios'] = [];
+                $events[$index]['horarios_aviso'] = 'Não foi possível consultar os horários deste evento agora.';
+                $events[$index] = $this->withoutFakeRange($events[$index]);
+                $changed = true;
+
+                continue;
+            }
+
+            $sectors = $this->sectorsOf($tickets);
+
+            if ($sectors === null) {
+                $events[$index]['horarios'] = [];
+                $events[$index]['horarios_aviso'] = 'A consulta de horários não trouxe turnos.';
+                $events[$index] = $this->withoutFakeRange($events[$index]);
+                $changed = true;
+
+                continue;
+            }
+
+            $day = $this->eventDay($event);
+            $summary = $this->summarize($sectors, $now, $day === $today);
+            $events[$index]['horarios'] = $summary['horarios'];
+
+            if ($summary['encerrados'] > 0) {
+                $events[$index]['horarios_encerrados_omitidos'] = $summary['encerrados'];
+            }
+
+            if ($summary['outros'] !== []) {
+                $events[$index]['outros_setores'] = $summary['outros'];
+            }
+
+            $events[$index] = $this->withoutFakeRange($events[$index]);
+            $changed = true;
+        }
+
+        if (! $changed) {
+            return $json;
+        }
+
+        $data[$listKey] = $events;
+
+        return $this->encode($this->withInstructions($data, [
+            'horarios_em' => 'cada evento',
+            'agora' => $now->format('H:i'),
+        ]));
+    }
+
+    public function annotate(string $json, Carbon $now, bool $dropPast): string
+    {
+        $data = json_decode($json, true);
+
+        if (! is_array($data) || array_key_exists('erro', $data)) {
+            return $json;
+        }
+
+        $listKey = $this->listKey($data);
+        $sectors = $listKey === null ? null : $data[$listKey];
+
+        if (! is_array($sectors) || ! $this->looksLikeSectors($sectors)) {
+            return $json;
+        }
+
+        $summary = $this->summarize($sectors, $now, $dropPast);
+
+        if ($listKey === null) {
+            return $json;
+        }
+
+        $data[$listKey] = $summary['sectors'];
+        $extra = [
+            'horarios' => $summary['horarios'],
+            'agora' => $now->format('H:i'),
+        ];
+
+        if ($summary['encerrados'] > 0) {
+            $extra['horarios_encerrados_omitidos'] = $summary['encerrados'];
+        }
+
+        if ($summary['outros'] !== []) {
+            $extra['outros_setores'] = $summary['outros'];
+        }
+
+        return $this->encode($this->withInstructions($data, $extra));
+    }
+
+    /**
+     * @param  array<int, mixed>  $sectors
+     * @return array{sectors: array<int, mixed>, horarios: array<int, array<string, int|string>>, encerrados: int, outros: array<int, array<string, int|string>>}
+     */
+    private function summarize(array $sectors, Carbon $now, bool $dropPast): array
+    {
+        $kept = [];
+        $rows = [];
+        $outros = [];
+        $encerrados = 0;
+
+        foreach ($sectors as $sector) {
+            if (! is_array($sector)) {
+                $kept[] = $sector;
+
+                continue;
+            }
+
+            $nome = trim((string) ($sector['nome'] ?? ''));
+            $clock = $this->clock($nome);
+            $status = $this->status($sector);
+
+            if ($clock === null) {
+                if ($status['situacao'] === 'disponivel') {
+                    $outros[] = [
+                        'nome' => $nome,
+                        'situacao' => 'disponivel',
+                        'vagas' => $status['vagas'],
+                    ];
+                    $kept[] = $this->withoutPrices($this->labeled($sector, $status, null));
+                }
+
+                continue;
+            }
+
+            if ($dropPast && $this->ended($now, $clock)) {
+                $encerrados++;
+
+                continue;
+            }
+
+            $row = [
+                'horario' => $nome,
+                'situacao' => $status['situacao'],
+            ];
+            $minutos = null;
+
+            if ($dropPast && $status['situacao'] === 'disponivel' && $this->inProgress($now, $clock)) {
+                $row['situacao'] = 'em_andamento';
+                $minutos = $this->remainingMinutes($now, $clock);
+                $row['minutos_restantes'] = $minutos;
+                $row['vagas'] = $status['vagas'];
+            } elseif ($status['situacao'] === 'disponivel') {
+                $row['vagas'] = $status['vagas'];
+            }
+
+            $rows[] = ['sort' => $clock[0] * 60 + $clock[1], 'row' => $row];
+            $kept[] = $this->withoutPrices($this->labeled($sector, [
+                'situacao' => $row['situacao'],
+                'vagas' => $status['vagas'],
+            ], $minutos));
+        }
+
+        usort($rows, fn (array $left, array $right): int => $left['sort'] <=> $right['sort']);
+
+        return [
+            'sectors' => $kept,
+            'horarios' => array_column($rows, 'row'),
+            'encerrados' => $encerrados,
+            'outros' => $outros,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $sector
+     * @param  array{situacao: string, vagas: int}  $status
+     * @return array<string, mixed>
+     */
+    private function labeled(array $sector, array $status, ?int $minutos): array
+    {
+        $sector['situacao'] = $status['situacao'];
+
+        if ($status['situacao'] === 'disponivel' || $status['situacao'] === 'em_andamento') {
+            unset($sector['mensagem']);
+            $sector['vagas'] = $status['vagas'];
+        }
+
+        if ($minutos !== null) {
+            $sector['minutos_restantes'] = $minutos;
+        }
+
+        return $sector;
+    }
+
+    /**
+     * @param  array<string, mixed>  $event
+     * @return array<string, mixed>
+     */
+    private function withoutFakeRange(array $event): array
+    {
+        unset($event['hora_inicio'], $event['hora_fim']);
+
+        if (isset($event['estatisticas']) && is_array($event['estatisticas'])) {
+            $totals = $event['estatisticas'];
+            unset($totals['valor_min'], $totals['valor_max']);
+            $totals['aviso'] = 'Totais do dia inteiro, não vagas de um horário. Não use ao listar turnos.';
+            $event['totais_do_dia'] = $totals;
+            unset($event['estatisticas']);
+        }
+
+        return $event;
+    }
+
+    /** @param  array<mixed>  $node
+     * @return array<mixed>
+     */
+    private function withoutPrices(array $node): array
+    {
+        $clean = [];
+
+        foreach ($node as $key => $value) {
+            if (is_string($key) && preg_match('/^(valor(_\w+)?|preco|preço|taxas)$/iu', $key) === 1) {
+                continue;
+            }
+
+            $clean[$key] = is_array($value) ? $this->withoutPrices($value) : $value;
+        }
+
+        return $clean;
+    }
+
+    /**
+     * @param  array<string, mixed>  $sector
+     * @return array{situacao: string, vagas: int}
+     */
+    private function status(array $sector): array
+    {
+        $vagas = 0;
+        $ingressos = $sector['ingressos'] ?? [];
+
+        if (! is_array($ingressos)) {
+            $ingressos = [];
+        }
+
+        foreach ($ingressos as $ingresso) {
+            if (! is_array($ingresso) || (int) ($ingresso['mostrar_esgotado'] ?? 0) === 1) {
+                continue;
+            }
+
+            $lotes = $ingresso['lotes'] ?? [];
+
+            if (! is_array($lotes)) {
+                continue;
+            }
+
+            foreach ($lotes as $lote) {
+                if (! is_array($lote) || (int) ($lote['ativo'] ?? 1) !== 1) {
+                    continue;
+                }
+
+                $vagas += max(0, (int) ($lote['quantidade'] ?? 0));
+            }
+        }
+
+        if ($vagas > 0) {
+            return ['situacao' => 'disponivel', 'vagas' => $vagas];
+        }
+
+        $mensagem = trim((string) ($sector['mensagem'] ?? ''));
+
+        if ($mensagem !== '' || $ingressos !== []) {
+            return ['situacao' => 'esgotado', 'vagas' => 0];
+        }
+
+        return ['situacao' => 'nao_liberado', 'vagas' => 0];
+    }
+
+    /** @param  array<mixed>  $payload */
+    private function listKey(array $payload): ?string
+    {
+        if (isset($payload['data']) && is_array($payload['data']) && array_is_list($payload['data'])) {
+            return 'data';
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<int, mixed>|null
+     */
+    private function sectorsOf(array $payload): ?array
+    {
+        $listKey = $this->listKey($payload);
+
+        if ($listKey === null || ! $this->looksLikeSectors($payload[$listKey])) {
+            return null;
+        }
+
+        return $payload[$listKey];
+    }
+
+    /** @param  array<int, mixed>  $list */
+    private function looksLikeSectors(array $list): bool
+    {
+        foreach ($list as $item) {
+            if (is_array($item) && (array_key_exists('ingressos', $item) || array_key_exists('mensagem', $item))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @param  array<string, mixed>  $event */
+    private function isEvent(array $event): bool
+    {
+        if (! isset($event['id']) || ! is_numeric($event['id'])) {
+            return false;
+        }
+
+        return isset($event['data_inicio']) || isset($event['hora_inicio']) || isset($event['data_fim']);
+    }
+
+    /** @param  array<string, mixed>  $event */
+    private function eventDay(array $event): ?string
+    {
+        foreach (['data_inicio', 'data_fim', 'data'] as $key) {
+            if (! isset($event[$key]) || ! is_string($event[$key])) {
+                continue;
+            }
+
+            if (preg_match('/^(\d{4}-\d{2}-\d{2})/', $event[$key], $match) === 1) {
+                return $match[1];
+            }
+        }
+
+        return null;
+    }
+
+    /** @return array{0: int, 1: int}|null */
+    private function clock(string $nome): ?array
+    {
+        if (preg_match('/^(\d{1,2}):(\d{2})$/', $nome, $match) !== 1) {
+            return null;
+        }
+
+        $hour = (int) $match[1];
+        $minute = (int) $match[2];
+
+        if ($hour > 23 || $minute > 59) {
+            return null;
+        }
+
+        return [$hour, $minute];
+    }
+
+    /** @param  array{0: int, 1: int}  $clock */
+    private function ended(Carbon $now, array $clock): bool
+    {
+        return $now->getTimestamp() >= $this->end($now, $clock)->getTimestamp();
+    }
+
+    /** @param  array{0: int, 1: int}  $clock */
+    private function inProgress(Carbon $now, array $clock): bool
+    {
+        $start = $this->start($now, $clock)->getTimestamp();
+        $end = $this->end($now, $clock)->getTimestamp();
+        $instant = $now->getTimestamp();
+
+        return $instant >= $start && $instant < $end;
+    }
+
+    /** @param  array{0: int, 1: int}  $clock */
+    private function remainingMinutes(Carbon $now, array $clock): int
+    {
+        $seconds = $this->end($now, $clock)->getTimestamp() - $now->getTimestamp();
+
+        return max(1, (int) ceil($seconds / 60));
+    }
+
+    /** @param  array{0: int, 1: int}  $clock */
+    private function start(Carbon $now, array $clock): Carbon
+    {
+        return $now->copy()->setTime($clock[0], $clock[1], 0);
+    }
+
+    /** @param  array{0: int, 1: int}  $clock */
+    private function end(Carbon $now, array $clock): Carbon
+    {
+        return $this->start($now, $clock)->addMinutes(self::PERMANENCIA_MINUTOS);
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @param  array<string, mixed>  $extra
+     * @return array<string, mixed>
+     */
+    private function withInstructions(array $data, array $extra): array
+    {
+        $payload = ['como_responder_horarios' => self::COMO];
+
+        foreach ($extra as $key => $value) {
+            $payload[$key] = $value;
+        }
+
+        foreach ($data as $key => $value) {
+            if ($key === 'como_responder_horarios') {
+                continue;
+            }
+
+            $payload[$key] = $value;
+        }
+
+        return $payload;
+    }
+
+    /** @param  array<string, mixed>  $payload */
+    private function encode(array $payload): string
+    {
+        $json = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        return $json === false ? '{"erro":"Não foi possível consultar agora."}' : $json;
+    }
+}
