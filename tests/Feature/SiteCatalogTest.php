@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Tenant;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -279,6 +280,115 @@ class SiteCatalogTest extends TestCase
         $this->assertSame('Ingressos esgotados!', $decoded['data'][1]['mensagem']);
         $this->assertSame([], $decoded['data'][1]['ingressos']);
         $this->assertSame(35, $decoded['data'][0]['ingressos'][0]['lotes'][0]['quantidade']);
+        $this->assertSame('disponivel', $decoded['horarios'][0]['situacao']);
+        $this->assertSame('esgotado', $decoded['horarios'][1]['situacao']);
+    }
+
+    public function test_today_after_seventeen_only_lists_slots_that_have_not_ended(): void
+    {
+        config([
+            'openai.api_key' => 'test-key',
+            'openai.timezone' => 'America/Manaus',
+        ]);
+        Carbon::setTestNow(Carbon::parse('2026-12-05 17:10:00', 'America/Manaus'));
+        $this->tenant(true);
+        $toolBody = null;
+
+        try {
+            Http::fake(function ($request) use (&$toolBody) {
+                if (str_contains($request->url(), 'chat/completions')) {
+                    $tool = collect($request->data()['messages'] ?? [])->first(fn (array $message) => ($message['role'] ?? '') === 'tool');
+
+                    if ($tool === null) {
+                        $system = collect($request->data()['messages'] ?? [])->first(fn (array $message) => ($message['role'] ?? '') === 'system');
+                        $this->assertStringContainsString('Agora são 17:10', (string) ($system['content'] ?? ''));
+
+                        return $this->openAI([
+                            'role' => 'assistant',
+                            'content' => null,
+                            'tool_calls' => [[
+                                'id' => 'call_eventos',
+                                'type' => 'function',
+                                'function' => ['name' => 'listar_eventos', 'arguments' => '{}'],
+                            ]],
+                        ]);
+                    }
+
+                    $toolBody = (string) $tool['content'];
+
+                    return $this->openAI([
+                        'role' => 'assistant',
+                        'content' => 'Segue a grade de hoje.',
+                    ]);
+                }
+
+                if ($request->url() === $this->site.'/api/events') {
+                    return Http::response([
+                        'success' => true,
+                        'data' => [
+                            [
+                                'id' => 116,
+                                'nome' => 'Visitação Mirante - INGRESSO GRATUITO',
+                                'data_inicio' => '2026-12-05',
+                                'hora_inicio' => '15:00:00',
+                                'hora_fim' => '20:30:00',
+                                'estatisticas' => [
+                                    'capacidade_total' => 720,
+                                    'vendidos_total' => 354,
+                                    'valor_min' => 0,
+                                ],
+                            ],
+                            [
+                                'id' => 117,
+                                'nome' => 'Amanhã',
+                                'data_inicio' => '2026-12-06',
+                                'hora_inicio' => '15:00:00',
+                                'hora_fim' => '20:30:00',
+                            ],
+                        ],
+                    ]);
+                }
+
+                if ($request->url() === $this->site.'/api/events/116/tickets') {
+                    return Http::response([
+                        'success' => true,
+                        'data' => [
+                            $this->sector('15:00', null, 35),
+                            $this->sector('16:00', 'Setor esgotado', 0),
+                            $this->sector('17:00', 'Setor esgotado', 0),
+                            $this->sector('17:30', null, 0),
+                            $this->sector('18:30', null, 35),
+                            ['nome' => 'Fetec', 'ingressos' => []],
+                        ],
+                    ]);
+                }
+
+                return Http::response('inesperado', 500);
+            });
+
+            $this->postJson('/api/chat/message', [
+                'message' => 'Temos horários de eventos para hoje?',
+                'tenant_slug' => 'mirante',
+            ])->assertOk();
+        } finally {
+            Carbon::setTestNow();
+        }
+
+        $decoded = json_decode((string) $toolBody, true);
+        $horarios = $decoded['data'][0]['horarios'];
+
+        $this->assertCount(1, $decoded['data']);
+        $this->assertSame(['17:00', '17:30', '18:30'], array_column($horarios, 'horario'));
+        $this->assertSame(['esgotado', 'nao_liberado', 'disponivel'], array_column($horarios, 'situacao'));
+        $this->assertSame(35, $horarios[2]['vagas']);
+        $this->assertSame(2, $decoded['data'][0]['horarios_encerrados_omitidos']);
+        $this->assertArrayNotHasKey('hora_inicio', $decoded['data'][0]);
+        $this->assertArrayNotHasKey('estatisticas', $decoded['data'][0]);
+        $this->assertStringNotContainsString('15:00', (string) $toolBody);
+        $this->assertStringNotContainsString('16:00', (string) $toolBody);
+        $this->assertStringNotContainsString('Fetec', (string) $toolBody);
+        Http::assertSent(fn ($request) => $request->url() === $this->site.'/api/events/116/tickets');
+        Http::assertNotSent(fn ($request) => $request->url() === $this->site.'/api/events/117/tickets');
     }
 
     public function test_a_site_without_registered_apis_does_not_receive_tools(): void
@@ -445,6 +555,30 @@ class SiteCatalogTest extends TestCase
                 'query' => [],
             ],
         ];
+    }
+
+    /** @return array<string, mixed> */
+    private function sector(string $time, ?string $message, int $quantity): array
+    {
+        $sector = ['nome' => $time, 'ingressos' => []];
+
+        if ($message !== null) {
+            $sector['mensagem'] = $message;
+        }
+
+        if ($quantity > 0) {
+            $sector['ingressos'] = [[
+                'mostrar_esgotado' => 0,
+                'lotes' => [[
+                    'nome' => 'Gratuita',
+                    'valor_total' => 0,
+                    'quantidade' => $quantity,
+                    'ativo' => 1,
+                ]],
+            ]];
+        }
+
+        return $sector;
     }
 
     /** @param  array<string, mixed>  $message */

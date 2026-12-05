@@ -7,6 +7,7 @@ use App\Models\Message;
 use App\Models\Tenant;
 use App\Services\Catalog\SameDayRecords;
 use App\Services\Catalog\TenantCatalogRunner;
+use App\Services\Catalog\VisitSlots;
 use App\Services\OpenAI\OpenAIService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -273,6 +274,14 @@ class ChatService
                     $sawEmpty = true;
                 }
 
+                $content = $this->withVisitSlots(
+                    $runner,
+                    (string) ($call['function']['name'] ?? ''),
+                    $content,
+                    $askedToday,
+                    $today,
+                );
+
                 $messages[] = [
                     'role' => 'tool',
                     'tool_call_id' => (string) ($call['id'] ?? ''),
@@ -296,13 +305,51 @@ class ChatService
     private function todayClause(string $today): string
     {
         $label = SameDayRecords::label($today);
+        $clock = now()->timezone((string) config('openai.timezone', 'America/Manaus'))->format('H:i');
 
-        return "A data de hoje é {$label} ({$today}). Use esta data quando a pessoa disser hoje. "
+        return "A data de hoje é {$label} ({$today}). Agora são {$clock}. Use esta data quando a pessoa disser hoje. "
             ."Se ela pedir compromissos, agenda ou vistorias de hoje, chame a ferramenta e considere somente registros de {$today}. "
-            ."Se a consulta não trouxer registro nessa data, diga que não há compromisso para hoje. "
-            ."Não apresente registro de outra data como se fosse hoje. "
-            ."Se uma resposta anterior fez isso, descarte essa lista e use somente a consulta atual. "
-            ."Se a ferramenta tiver filtro de data, envie {$today}.";
+            .'Se a consulta não trouxer registro nessa data, diga que não há compromisso para hoje. '
+            .'Não apresente registro de outra data como se fosse hoje. '
+            .'Se uma resposta anterior fez isso, descarte essa lista e use somente a consulta atual. '
+            ."Se a ferramenta tiver filtro de data, envie {$today}. "
+            .'Se o retorno tiver horarios, essa lista é a única grade de turnos que pode ser citada. '
+            .'Não use hora_inicio, hora_fim, capacidade nem vendidos no lugar dela. '
+            .'Não cite turno ausente de horarios, inclusive os que já encerraram. '
+            .'disponivel e em_andamento ainda têm vaga; esgotado não tem; nao_liberado ainda não abriu. '
+            .'Se não houver turno com vaga, diga isso e, se a lista trouxer, quais estão esgotados ou não liberados.';
+    }
+
+    private function withVisitSlots(
+        ?TenantCatalogRunner $runner,
+        string $tool,
+        string $content,
+        bool $askedToday,
+        string $today,
+    ): string {
+        if ($runner === null || ! $runner->has('ingressos_evento')) {
+            return $content;
+        }
+
+        $slots = new VisitSlots;
+        $now = now()->timezone((string) config('openai.timezone', 'America/Manaus'));
+
+        if ($tool === 'listar_eventos') {
+            return $slots->attachToEvents($content, function (int $id) use ($runner): string {
+                return $runner->run([
+                    'function' => [
+                        'name' => 'ingressos_evento',
+                        'arguments' => json_encode(['id' => $id]),
+                    ],
+                ]);
+            }, $now, $today);
+        }
+
+        if ($tool === 'ingressos_evento') {
+            return $slots->annotate($content, $now, $askedToday);
+        }
+
+        return $content;
     }
 
     /** @param  array<int, array<string, mixed>>  $messages */
