@@ -22,6 +22,15 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Fuso usado para interpretar "hoje"
+    |--------------------------------------------------------------------------
+    | A data de calendário enviada ao modelo. Não altera o fuso do banco.
+    | America/Manaus não tem horário de verão.
+    */
+    'timezone' => env('OPENAI_TIMEZONE', 'America/Manaus'),
+
+    /*
+    |--------------------------------------------------------------------------
     | Base URL
     |--------------------------------------------------------------------------
     | URL base da API. Permite apontar para proxies ou ambientes alternativos

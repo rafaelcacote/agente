@@ -14,11 +14,12 @@ class TenantCatalogRunner
         private string $baseUrl,
         private array $apis,
         private ?string $token = null,
+        private ?string $today = null,
     ) {}
 
     public static function instructions(): string
     {
-        return 'As ferramentas abaixo fazem parte da base deste atendimento. Quando a pessoa perguntar sobre eventos, datas, horários, ingressos, estoque, preços, capacidade ou notícias, chame a ferramenta correspondente antes de responder e use o retorno dela. Esses dados prevalecem sobre o texto do prompt quando houver diferença. Não troque essa consulta por um convite para visitar o site. O link do site entra depois, só para a ação, como emitir ingresso ou fazer login. Se a ferramenta devolver erro, diga que não conseguiu consultar agora.';
+        return 'As ferramentas abaixo fazem parte da base deste atendimento. Quando a pessoa perguntar sobre eventos, datas, horários, ingressos, estoque, preços, capacidade, notícias, agenda ou compromissos, chame a ferramenta correspondente antes de responder e use o retorno dela. Esses dados prevalecem sobre o texto do prompt quando houver diferença. Não troque essa consulta por um convite para visitar o site. O link do site entra depois, só para a ação, como emitir ingresso ou fazer login. Se a ferramenta devolver erro, diga que não conseguiu consultar agora. Se a pessoa pedir algo de hoje, use somente a data de hoje indicada no prompt. Registro de outro dia não é compromisso de hoje: se não houver registro nessa data, diga que não há compromisso para hoje.';
     }
 
     /** @return array<int, array<string, mixed>> */
@@ -42,7 +43,7 @@ class TenantCatalogRunner
                     continue;
                 }
 
-                $properties[$name] = ['type' => 'string', 'description' => 'Filtro '.$name.'.'];
+                $properties[$name] = ['type' => 'string', 'description' => $this->filterDescription($name)];
             }
 
             $tools[] = [
@@ -220,6 +221,15 @@ class TenantCatalogRunner
         }
 
         return $clean;
+    }
+
+    private function filterDescription(string $name): string
+    {
+        if ($this->today !== null && preg_match('/data|date|dia/i', $name) === 1) {
+            return 'Data no formato AAAA-MM-DD. Hoje é '.$this->today.'. Se a pessoa pedir hoje, envie exatamente '.$this->today.'.';
+        }
+
+        return 'Filtro '.$name.'.';
     }
 
     /** @return array<int, string> */
