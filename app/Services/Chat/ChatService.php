@@ -297,7 +297,7 @@ class ChatService
 
         if (is_string($grade)) {
             $response['content'] = $grade;
-        } elseif ($askedToday && ! $sawToday && ($sawOtherDay || $sawEmpty)) {
+        } elseif ($askedToday && ! $sawToday && ($sawOtherDay || $sawEmpty) && ! $this->asksAboutSomethingElse($this->lastUserText($messages))) {
             $response['content'] = $eventCatalog
                 ? 'Não há visitação com horários para hoje, '.SameDayRecords::label($today).'.'
                 : 'Não há compromissos para hoje, '.SameDayRecords::label($today).'.';
@@ -362,7 +362,7 @@ class ChatService
     /** @return string|array<string, mixed>|null */
     private function toolChoice(?TenantCatalogRunner $runner, array $messages, int $round): string|array|null
     {
-        if ($round !== 0 || $runner === null || ! $this->asksForLiveData($messages)) {
+        if ($round !== 0 || $runner === null || ! $this->asksForLiveData($messages) || $this->asksAboutSomethingElse($this->lastUserText($messages))) {
             return null;
         }
 
@@ -399,7 +399,15 @@ class ChatService
     {
         $last = $this->lastUserText($messages);
 
-        if (preg_match('/evento|hor[aá]rio|dispon[ií]v|esgotad|ingresso|visita/u', $last) === 1) {
+        if ($this->asksAboutSomethingElse($last)) {
+            return false;
+        }
+
+        if (preg_match('/evento|hor[aá]rio|dispon[ií]v|esgotad|\bvagas?\b|turno|datas?\b|pr[oó]xim|amanh[aã]|semana que vem|depois de hoje|sem ser hoje/u', $last) === 1) {
+            return true;
+        }
+
+        if (preg_match('/ingresso|visita/u', $last) === 1 && preg_match('/\b(tem|temos|h[aá]|ainda|quando|quais?|consigo|libera)\b/u', $last) === 1) {
             return true;
         }
 
@@ -412,6 +420,11 @@ class ChatService
         }
 
         return $this->recentlyAboutEvents($messages, $last);
+    }
+
+    private function asksAboutSomethingElse(string $text): bool
+    {
+        return preg_match('/valor|pre[cç]o|custa|quanto (é|e|sai|fica)|pag(a|ar|o|ei)\b|gr[aá]tis|gratuit|cobra|crian[cç]a|beb[eê]|idade|anos\b|cachorro|animal|pet\b|comer|beber|comida|chuva|chover|atras|falt(ar|ei|a)\b|bloquead|login|entrar na conta|senha|cadastr|cpf|grupo|escola|excurs|endere[cç]o|onde fica|localiza|estacion|acessib|cadeirante|elevador|altura|metros|hist[oó]ria|nome do mirante|whatsapp|telefone|e-?mail|suporte|cancel|troc(a|ar)\b|remarc/u', $text) === 1;
     }
 
     /** @param  array<int, array<string, mixed>>  $messages */
