@@ -384,7 +384,7 @@ class ChatService
                 continue;
             }
 
-            $formatted = $slots->reply((string) ($message['content'] ?? ''), $today, $site);
+            $formatted = $slots->reply((string) ($message['content'] ?? ''), $today, $site, $this->askedPeriod($messages));
 
             if ($formatted !== null) {
                 $grade = $formatted;
@@ -439,6 +439,27 @@ class ChatService
     }
 
     /** @param  array<int, array<string, mixed>>  $messages */
+    private function askedPeriod(array $messages): string
+    {
+        $last = $this->lastUserText($messages);
+
+        if (preg_match('/\bamanh[aã]\b/u', $last) === 1 && preg_match('/depois de amanh[aã]/u', $last) !== 1) {
+            return VisitSlots::PERIODO_AMANHA;
+        }
+
+        if ($this->asksForLaterDays($last)) {
+            return VisitSlots::PERIODO_PROXIMOS;
+        }
+
+        return VisitSlots::PERIODO_DIA;
+    }
+
+    private function asksForLaterDays(string $text): bool
+    {
+        return preg_match('/pr[oó]xim|depois de (hoje|amanh[aã])|sem ser (o de )?hoje|al[eé]m de hoje|fora (o de )?hoje|exceto hoje|menos hoje|tirando hoje|a partir de amanh[aã]|semana que vem|outros dias|outro dia|futur|\bamanh[aã]\b/u', $text) === 1;
+    }
+
+    /** @param  array<int, array<string, mixed>>  $messages */
     private function asksForToday(array $messages): bool
     {
         $last = $this->lastUserText($messages);
@@ -447,7 +468,7 @@ class ChatService
             return false;
         }
 
-        return preg_match('/\bamanh[aã]\b|\bsemana\b|\be os pr[oó]xim|\btamb[eé]m os pr[oó]xim/u', $last) !== 1;
+        return ! $this->asksForLaterDays($last) && preg_match('/\bsemana\b/u', $last) !== 1;
     }
 
     /** @param  array<int, array<string, mixed>>  $messages */

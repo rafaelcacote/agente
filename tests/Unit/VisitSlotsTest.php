@@ -162,6 +162,55 @@ class VisitSlotsTest extends TestCase
         $this->assertStringNotContainsString('04/12', $reply);
     }
 
+    public function test_upcoming_days_leave_today_out_and_say_when_there_is_nothing(): void
+    {
+        $json = json_encode([
+            'data' => [[
+                'id' => 117,
+                'data_inicio' => '2026-12-06',
+                'horarios' => [['horario' => '15:00', 'situacao' => 'esgotado']],
+            ]],
+        ]);
+
+        $reply = (string) (new VisitSlots)->reply((string) $json, '2026-12-06', 'https://www.miranteedileusaloz.com.br', VisitSlots::PERIODO_PROXIMOS);
+
+        $this->assertStringStartsWith('Por enquanto não há visitação prevista para os próximos dias.', $reply);
+        $this->assertStringContainsString('E hoje (06/12) as vagas já se esgotaram.', $reply);
+        $this->assertStringNotContainsString('Poxa, não há mais vagas para hoje', $reply);
+    }
+
+    public function test_upcoming_days_list_only_dates_after_today(): void
+    {
+        $json = json_encode([
+            'data' => [
+                ['id' => 117, 'data_inicio' => '2026-12-06', 'horarios' => [['horario' => '18:30', 'situacao' => 'disponivel', 'vagas' => 5]]],
+                ['id' => 118, 'data_inicio' => '2026-12-09', 'horarios' => [['horario' => '16:00', 'situacao' => 'disponivel', 'vagas' => 35]]],
+            ],
+        ]);
+
+        $reply = (string) (new VisitSlots)->reply((string) $json, '2026-12-06', null, VisitSlots::PERIODO_PROXIMOS);
+
+        $this->assertStringStartsWith('Boa notícia: ainda há vagas para quarta-feira, 09/12!', $reply);
+        $this->assertStringNotContainsString('06/12', $reply);
+        $this->assertStringNotContainsString('18:30', $reply);
+    }
+
+    public function test_tomorrow_without_an_event_says_so_and_mentions_today(): void
+    {
+        $json = json_encode([
+            'data' => [
+                ['id' => 117, 'data_inicio' => '2026-12-06', 'horarios' => [['horario' => '18:30', 'situacao' => 'disponivel', 'vagas' => 5]]],
+                ['id' => 118, 'data_inicio' => '2026-12-09', 'horarios' => [['horario' => '16:00', 'situacao' => 'disponivel', 'vagas' => 35]]],
+            ],
+        ]);
+
+        $reply = (string) (new VisitSlots)->reply((string) $json, '2026-12-06', null, VisitSlots::PERIODO_AMANHA);
+
+        $this->assertStringStartsWith('Ainda não há visitação aberta para segunda-feira, 07/12.', $reply);
+        $this->assertStringContainsString('Hoje (06/12) ainda tem vaga às 18:30.', $reply);
+        $this->assertStringNotContainsString('09/12', $reply);
+    }
+
     public function test_a_fully_booked_day_gets_a_plain_answer_instead_of_a_list(): void
     {
         $json = json_encode([

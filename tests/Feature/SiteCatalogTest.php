@@ -478,6 +478,65 @@ class SiteCatalogTest extends TestCase
         Http::assertNotSent(fn ($request) => $request->url() === $this->site.'/api/events/116/tickets');
     }
 
+    public function test_questions_about_later_days_do_not_answer_with_today(): void
+    {
+        config([
+            'openai.api_key' => 'test-key',
+            'openai.timezone' => 'America/Manaus',
+        ]);
+        Carbon::setTestNow(Carbon::parse('2026-12-06 10:40:00', 'America/Manaus'));
+        $this->beforeApplicationDestroyed(fn () => Carbon::setTestNow());
+        $this->tenant(true);
+
+        Http::fake(function ($request) {
+            if (str_contains($request->url(), 'chat/completions')) {
+                $consulted = collect($request->data()['messages'] ?? [])
+                    ->contains(fn (array $message) => ($message['role'] ?? '') === 'tool');
+
+                if (! $consulted) {
+                    return $this->openAI([
+                        'role' => 'assistant',
+                        'content' => null,
+                        'tool_calls' => [[
+                            'id' => 'call_eventos',
+                            'type' => 'function',
+                            'function' => ['name' => 'listar_eventos', 'arguments' => '{}'],
+                        ]],
+                    ]);
+                }
+
+                return $this->openAI(['role' => 'assistant', 'content' => 'Não há compromissos para hoje.']);
+            }
+
+            if ($request->url() === $this->site.'/api/events') {
+                return Http::response([
+                    'success' => true,
+                    'data' => [
+                        $this->event(116, '2026-12-05', 'Sábado'),
+                        $this->event(117, '2026-12-06', 'Hoje'),
+                    ],
+                ]);
+            }
+
+            if ($request->url() === $this->site.'/api/events/117/tickets') {
+                return Http::response(['success' => true, 'data' => [$this->sector('18:00', 'Setor esgotado', 0)]]);
+            }
+
+            return Http::response('inesperado', 500);
+        });
+
+        foreach (['quais proximos eventos?', 'nos temos eventos previstos para depois de hoje?', 'sem ser hoje nos temos eventos?'] as $question) {
+            $reply = (string) $this->postJson('/api/chat/message', [
+                'message' => $question,
+                'tenant_slug' => 'mirante',
+            ])->assertOk()->json('data.reply.content');
+
+            $this->assertStringStartsWith('Por enquanto não há visitação prevista para os próximos dias.', $reply, $question);
+            $this->assertStringContainsString('E hoje (06/12) as vagas já se esgotaram.', $reply, $question);
+            $this->assertStringNotContainsString('05/12', $reply, $question);
+        }
+    }
+
     public function test_a_site_without_registered_apis_does_not_receive_tools(): void
     {
         config(['openai.api_key' => 'test-key']);
