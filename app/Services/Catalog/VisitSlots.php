@@ -167,6 +167,93 @@ final class VisitSlots
         return $this->encode($this->withInstructions($data, $extra));
     }
 
+    /**
+     * @param  callable(int): string  $ticketsFor
+     */
+    public function answer(string $eventsJson, callable $ticketsFor, Carbon $now, string $today, string $period, ?string $date, ?string $site): string
+    {
+        $tomorrow = date('Y-m-d', (int) strtotime($today.' 12:00:00 +1 day'));
+
+        if ($period === 'data') {
+            if ($date === null) {
+                $period = 'a_partir_de_hoje';
+            } elseif ($date < $today) {
+                return 'O dia '.substr(SameDayRecords::label($date), 0, 5).' já passou. Quer que eu veja os próximos dias?';
+            } elseif ($date === $today) {
+                $period = 'hoje';
+            } elseif ($date === $tomorrow) {
+                $period = 'amanha';
+            }
+        }
+
+        $data = json_decode($eventsJson, true);
+
+        if (! is_array($data) || array_key_exists('erro', $data) || ! is_array($data['data'] ?? null)) {
+            return $this->unavailable($site);
+        }
+
+        $data['data'] = array_values(array_filter($data['data'], function (mixed $event) use ($period, $date, $today, $tomorrow): bool {
+            if (! is_array($event)) {
+                return false;
+            }
+
+            $day = $this->eventDay($event);
+
+            if ($day === null || $day < $today) {
+                return false;
+            }
+
+            return match ($period) {
+                'hoje' => $day === $today,
+                'amanha' => $day === $today || $day === $tomorrow,
+                'data' => $day === $date,
+                default => true,
+            };
+        }));
+
+        $attached = $data['data'] === []
+            ? (string) json_encode($data)
+            : $this->attachToEvents((string) json_encode($data), $ticketsFor, $now, $today);
+        $decoded = json_decode($attached, true);
+        $events = is_array($decoded) ? $this->eventsWithGrade($decoded) : [];
+
+        $reply = match ($period) {
+            'proximos_dias' => $this->reply($attached, $today, $site, self::PERIODO_PROXIMOS),
+            'amanha' => $this->reply($attached, $today, $site, self::PERIODO_AMANHA),
+            default => $events === [] ? $this->emptyAnswer($period, $date, $today, $decoded, $site) : $this->reply($attached, $today, $site),
+        };
+
+        return $reply ?? $this->unavailable($site);
+    }
+
+    private function emptyAnswer(string $period, ?string $date, string $today, mixed $decoded, ?string $site): string
+    {
+        $ended = is_array($decoded) && (int) ($decoded['eventos_encerrados_omitidos'] ?? 0) > 0;
+
+        $first = match ($period) {
+            'hoje' => $ended
+                ? 'Os horários de '.$this->when($today, $today).' já encerraram. 😕'
+                : 'Não há visitação aberta para '.$this->when($today, $today).'. 😕',
+            'data' => 'Não há visitação aberta para '.$this->when($date, $today).'. 😕',
+            default => 'No momento não há datas de visitação abertas. 😕',
+        };
+
+        $site = is_string($site) ? rtrim($site, '/') : '';
+        $next = $period === 'a_partir_de_hoje'
+            ? 'Os ingressos são liberados toda semana. Vale conferir de novo em breve'.($site === '' ? '!' : ": {$site}")
+            : 'Quer que eu veja os próximos dias?';
+
+        return $first."\n\n".$next;
+    }
+
+    private function unavailable(?string $site): string
+    {
+        $site = is_string($site) ? rtrim($site, '/') : '';
+
+        return 'Não consegui consultar os horários agora. 😕'
+            .($site === '' ? ' Tente de novo em instantes.' : "\n\nVocê pode conferir direto no site: {$site}");
+    }
+
     public const PERIODO_DIA = 'dia';
 
     public const PERIODO_PROXIMOS = 'proximos';

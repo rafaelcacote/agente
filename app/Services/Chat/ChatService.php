@@ -7,7 +7,7 @@ use App\Models\Message;
 use App\Models\Tenant;
 use App\Services\Catalog\SameDayRecords;
 use App\Services\Catalog\TenantCatalogRunner;
-use App\Services\Catalog\VisitSlots;
+use App\Services\Catalog\VisitSchedule;
 use App\Services\OpenAI\OpenAIService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -219,20 +219,31 @@ class ChatService
         $tools = [];
         $instructions = '';
         $runner = null;
+        $schedule = null;
+        $timezone = (string) config('openai.timezone', 'America/Manaus');
+        $now = now()->timezone($timezone);
         $today = SameDayRecords::today();
         $records = new SameDayRecords;
         $askedToday = $this->asksForToday($messages);
         $sawToday = false;
         $sawOtherDay = false;
         $sawEmpty = false;
+        $scheduleAnswer = null;
 
         if ($baseUrl !== null && $apis !== []) {
             $runner = new TenantCatalogRunner($baseUrl, $apis, $tenant?->catalogToken(), $today);
-            $tools = $runner->definitions();
             $instructions = TenantCatalogRunner::instructions();
+
+            if (VisitSchedule::supports($runner)) {
+                $schedule = new VisitSchedule($runner);
+                $tools = [VisitSchedule::definition($today), ...$runner->definitions(VisitSchedule::replacedTools())];
+                $instructions .= ' '.VisitSchedule::instructions();
+            } else {
+                $tools = $runner->definitions();
+            }
         }
 
-        $systemPrompt = trim((string) $conversation->system_prompt."\n\n".$this->todayClause($today));
+        $systemPrompt = trim((string) $conversation->system_prompt."\n\n".$this->todayClause($today, $now->format('H:i')));
 
         if ($tools !== []) {
             $systemPrompt = trim($systemPrompt."\n\n".$instructions);
@@ -243,7 +254,7 @@ class ChatService
         $response = null;
 
         for ($round = 0; $round < 4; $round++) {
-            $choice = $tools !== [] ? $this->toolChoice($runner, $messages, $round) : null;
+            $choice = $round === 0 && $tools !== [] && $schedule === null && $this->asksForLiveData($messages) ? 'required' : null;
             $response = $this->openAI->chat($messages, $systemPrompt, $round < 3 ? $tools : [], $choice);
             $promptTokens += $response['prompt_tokens'];
             $completionTokens += $response['completion_tokens'];
@@ -254,12 +265,25 @@ class ChatService
             }
 
             $messages[] = $response['assistant_message'];
+            $onlySchedule = true;
 
             foreach ($response['tool_calls'] as $call) {
                 if (! is_array($call)) {
                     continue;
                 }
 
+                if ($schedule !== null && ($call['function']['name'] ?? '') === VisitSchedule::TOOL) {
+                    $scheduleAnswer = $schedule->run($call, $now, $today, $baseUrl);
+                    $messages[] = [
+                        'role' => 'tool',
+                        'tool_call_id' => (string) ($call['id'] ?? ''),
+                        'content' => (string) json_encode(['resposta_pronta' => $scheduleAnswer], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                    ];
+
+                    continue;
+                }
+
+                $onlySchedule = false;
                 $content = $runner !== null ? $runner->run($call) : '{"erro":"Consulta não disponível."}';
 
                 if ($askedToday && $records->hasDates($content)) {
@@ -274,34 +298,28 @@ class ChatService
                     $sawEmpty = true;
                 }
 
-                $content = $this->withVisitSlots(
-                    $runner,
-                    (string) ($call['function']['name'] ?? ''),
-                    $content,
-                    $askedToday,
-                    $today,
-                );
-
                 $messages[] = [
                     'role' => 'tool',
                     'tool_call_id' => (string) ($call['id'] ?? ''),
                     'content' => $content,
                 ];
             }
+
+            if ($scheduleAnswer !== null && $onlySchedule) {
+                break;
+            }
         }
 
-        $response['content'] = $response['content'] ?: 'Não consegui consultar os dados do site agora.';
+        if ($scheduleAnswer !== null) {
+            $response['content'] = $scheduleAnswer;
+        } else {
+            $response['content'] = $response['content'] ?: 'Não consegui consultar os dados do site agora.';
 
-        $eventCatalog = $runner !== null && $runner->has('listar_eventos') && $this->asksForEventCatalog($messages);
-        $grade = $eventCatalog ? $this->visitGrade($messages, $today, $baseUrl) : null;
-
-        if (is_string($grade)) {
-            $response['content'] = $grade;
-        } elseif ($askedToday && ! $sawToday && ($sawOtherDay || $sawEmpty) && ! $this->asksAboutSomethingElse($this->lastUserText($messages))) {
-            $response['content'] = $eventCatalog
-                ? 'Não há visitação com horários para hoje, '.SameDayRecords::label($today).'.'
-                : 'Não há compromissos para hoje, '.SameDayRecords::label($today).'.';
+            if ($askedToday && ! $sawToday && ($sawOtherDay || $sawEmpty)) {
+                $response['content'] = 'Não há compromissos para hoje, '.SameDayRecords::label($today).'.';
+            }
         }
+
         $response['prompt_tokens'] = $promptTokens;
         $response['completion_tokens'] = $completionTokens;
         $response['total_tokens'] = $totalTokens;
@@ -309,167 +327,18 @@ class ChatService
         return $response;
     }
 
-    private function todayClause(string $today): string
+    private function todayClause(string $today, string $clock): string
     {
         $label = SameDayRecords::label($today);
-        $clock = now()->timezone((string) config('openai.timezone', 'America/Manaus'))->format('H:i');
+        $weekdays = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+        $weekday = $weekdays[(int) date('w', (int) strtotime($today.' 12:00:00'))];
 
-        return "A data de hoje é {$label} ({$today}). Agora são {$clock}. Use esta data quando a pessoa disser hoje. "
+        return "A data de hoje é {$weekday}, {$label} ({$today}). Agora são {$clock}. Use esta data quando a pessoa disser hoje. "
             ."Se ela pedir compromissos, agenda ou vistorias de hoje, chame a ferramenta e considere somente registros de {$today}. "
             .'Se a consulta não trouxer registro nessa data, diga que não há compromisso para hoje. '
             .'Não apresente registro de outra data como se fosse hoje. '
             .'Se uma resposta anterior fez isso, descarte essa lista e use somente a consulta atual. '
-            ."Se a ferramenta tiver filtro de data, envie {$today}. "
-            .'Se o retorno tiver horarios, essa lista é a única grade de turnos que pode ser citada. '
-            .'Não use hora_inicio, hora_fim, capacidade nem vendidos no lugar dela. '
-            .'Não cite turno ausente de horarios, inclusive os que já encerraram. '
-            .'disponivel e em_andamento ainda têm vaga; esgotado não tem; nao_liberado ainda não abriu. '
-            .'Se não houver turno com vaga, diga isso e, se a lista trouxer, quais estão esgotados ou não liberados.';
-    }
-
-    private function withVisitSlots(
-        ?TenantCatalogRunner $runner,
-        string $tool,
-        string $content,
-        bool $askedToday,
-        string $today,
-    ): string {
-        if ($runner === null || ! $runner->has('ingressos_evento')) {
-            return $content;
-        }
-
-        $slots = new VisitSlots;
-        $now = now()->timezone((string) config('openai.timezone', 'America/Manaus'));
-
-        if ($tool === 'listar_eventos') {
-            return $slots->attachToEvents($content, function (int $id) use ($runner): string {
-                return $runner->run([
-                    'function' => [
-                        'name' => 'ingressos_evento',
-                        'arguments' => json_encode(['id' => $id]),
-                    ],
-                ]);
-            }, $now, $today);
-        }
-
-        if ($tool === 'ingressos_evento') {
-            return $slots->annotate($content, $now, $askedToday);
-        }
-
-        return $content;
-    }
-
-    /** @return string|array<string, mixed>|null */
-    private function toolChoice(?TenantCatalogRunner $runner, array $messages, int $round): string|array|null
-    {
-        if ($round !== 0 || $runner === null || ! $this->asksForLiveData($messages) || $this->asksAboutSomethingElse($this->lastUserText($messages))) {
-            return null;
-        }
-
-        if ($this->asksForEventCatalog($messages) && $runner->has('listar_eventos')) {
-            return ['type' => 'function', 'function' => ['name' => 'listar_eventos']];
-        }
-
-        return 'required';
-    }
-
-    /** @param  array<int, array<string, mixed>>  $messages */
-    private function visitGrade(array $messages, string $today, ?string $site): ?string
-    {
-        $slots = new VisitSlots;
-        $grade = null;
-
-        foreach ($messages as $message) {
-            if (($message['role'] ?? '') !== 'tool') {
-                continue;
-            }
-
-            $formatted = $slots->reply((string) ($message['content'] ?? ''), $today, $site, $this->askedPeriod($messages));
-
-            if ($formatted !== null) {
-                $grade = $formatted;
-            }
-        }
-
-        return $grade;
-    }
-
-    /** @param  array<int, array<string, mixed>>  $messages */
-    private function asksForEventCatalog(array $messages): bool
-    {
-        $last = $this->lastUserText($messages);
-
-        if ($this->asksAboutSomethingElse($last)) {
-            return false;
-        }
-
-        if (preg_match('/evento|hor[aá]rio|dispon[ií]v|esgotad|\bvagas?\b|turno|datas?\b|pr[oó]xim|amanh[aã]|semana que vem|depois de hoje|sem ser hoje/u', $last) === 1) {
-            return true;
-        }
-
-        if (preg_match('/ingresso|visita/u', $last) === 1 && preg_match('/\b(tem|temos|h[aá]|ainda|quando|quais?|consigo|libera)\b/u', $last) === 1) {
-            return true;
-        }
-
-        if (preg_match('/\bhoje\b/u', $last) !== 1) {
-            return false;
-        }
-
-        if (preg_match('/\bquais\b|\btemos\b|\bo que\b|\bque temos\b/u', $last) === 1) {
-            return true;
-        }
-
-        return $this->recentlyAboutEvents($messages, $last);
-    }
-
-    private function asksAboutSomethingElse(string $text): bool
-    {
-        return preg_match('/valor|pre[cç]o|custa|quanto (é|e|sai|fica)|pag(a|ar|o|ei)\b|gr[aá]tis|gratuit|cobra|crian[cç]a|beb[eê]|idade|anos\b|cachorro|animal|pet\b|comer|beber|comida|chuva|chover|atras|falt(ar|ei|a)\b|bloquead|login|entrar na conta|senha|cadastr|cpf|grupo|escola|excurs|endere[cç]o|onde fica|localiza|estacion|acessib|cadeirante|elevador|altura|metros|hist[oó]ria|nome do mirante|whatsapp|telefone|e-?mail|suporte|cancel|troc(a|ar)\b|remarc/u', $text) === 1;
-    }
-
-    /** @param  array<int, array<string, mixed>>  $messages */
-    private function recentlyAboutEvents(array $messages, string $last): bool
-    {
-        foreach ($messages as $message) {
-            $role = $message['role'] ?? '';
-
-            if ($role !== 'user' && $role !== 'assistant') {
-                continue;
-            }
-
-            $text = mb_strtolower((string) ($message['content'] ?? ''));
-
-            if ($text === '' || $text === $last) {
-                continue;
-            }
-
-            if (preg_match('/evento|visita|ingresso|hor[aá]rio|mirante|esgotad|vaga/u', $text) === 1) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /** @param  array<int, array<string, mixed>>  $messages */
-    private function askedPeriod(array $messages): string
-    {
-        $last = $this->lastUserText($messages);
-
-        if (preg_match('/\bamanh[aã]\b/u', $last) === 1 && preg_match('/depois de amanh[aã]/u', $last) !== 1) {
-            return VisitSlots::PERIODO_AMANHA;
-        }
-
-        if ($this->asksForLaterDays($last)) {
-            return VisitSlots::PERIODO_PROXIMOS;
-        }
-
-        return VisitSlots::PERIODO_DIA;
-    }
-
-    private function asksForLaterDays(string $text): bool
-    {
-        return preg_match('/pr[oó]xim|depois de (hoje|amanh[aã])|sem ser (o de )?hoje|al[eé]m de hoje|fora (o de )?hoje|exceto hoje|menos hoje|tirando hoje|a partir de amanh[aã]|semana que vem|outros dias|outro dia|futur|\bamanh[aã]\b/u', $text) === 1;
+            ."Se a ferramenta tiver filtro de data, envie {$today}.";
     }
 
     /** @param  array<int, array<string, mixed>>  $messages */
@@ -481,7 +350,7 @@ class ChatService
             return false;
         }
 
-        return ! $this->asksForLaterDays($last) && preg_match('/\bsemana\b/u', $last) !== 1;
+        return preg_match('/\bamanh[aã]\b|\bsemana\b|pr[oó]xim|depois de hoje|sem ser hoje/u', $last) !== 1;
     }
 
     /** @param  array<int, array<string, mixed>>  $messages */
