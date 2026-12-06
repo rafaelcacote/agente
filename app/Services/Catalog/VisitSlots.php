@@ -34,9 +34,20 @@ final class VisitSlots
         $events = $data[$listKey];
         $changed = false;
         $fetched = 0;
+        $finished = 0;
 
         foreach ($events as $index => $event) {
             if (! is_array($event) || ! $this->isEvent($event)) {
+                continue;
+            }
+
+            $day = $this->eventDay($event);
+
+            if ($day !== null && $day < $today) {
+                unset($events[$index]);
+                $finished++;
+                $changed = true;
+
                 continue;
             }
 
@@ -71,8 +82,16 @@ final class VisitSlots
                 continue;
             }
 
-            $day = $this->eventDay($event);
             $summary = $this->summarize($sectors, $now, $day === $today);
+
+            if ($day === $today && $summary['horarios'] === [] && $summary['encerrados'] > 0) {
+                unset($events[$index]);
+                $finished++;
+                $changed = true;
+
+                continue;
+            }
+
             $events[$index]['horarios'] = $summary['horarios'];
 
             if ($summary['encerrados'] > 0) {
@@ -91,12 +110,23 @@ final class VisitSlots
             return $json;
         }
 
+        $events = array_values($events);
+        usort($events, fn (mixed $left, mixed $right): int => (is_array($left) ? (string) $this->eventDay($left) : '') <=> (is_array($right) ? (string) $this->eventDay($right) : ''));
         $data[$listKey] = $events;
-
-        return $this->encode($this->withInstructions($data, [
+        $extra = [
             'horarios_em' => 'cada evento',
             'agora' => $now->format('H:i'),
-        ]));
+        ];
+
+        if ($finished > 0) {
+            $extra['eventos_encerrados_omitidos'] = $finished;
+        }
+
+        if ($events === []) {
+            $extra['aviso'] = 'Não há próximas datas de visitação abertas. Não cite datas que já passaram.';
+        }
+
+        return $this->encode($this->withInstructions($data, $extra));
     }
 
     public function annotate(string $json, Carbon $now, bool $dropPast): string
@@ -146,6 +176,15 @@ final class VisitSlots
         }
 
         $events = $this->eventsWithGrade($data);
+
+        if ($events === [] && ($data['data'] ?? null) === [] && (int) ($data['eventos_encerrados_omitidos'] ?? 0) > 0) {
+            $site = is_string($site) ? rtrim($site, '/') : '';
+
+            return 'No momento não há próximas datas de visitação abertas. 😕'
+                ."\n\n".($site === ''
+                    ? 'Os ingressos são liberados toda semana. Vale conferir de novo em breve!'
+                    : "Os ingressos são liberados toda semana. Vale conferir de novo em breve: {$site}");
+        }
 
         if ($events === []) {
             if (! isset($data['horarios']) || ! is_array($data['horarios'])) {

@@ -115,6 +115,53 @@ class VisitSlotsTest extends TestCase
         $this->assertStringNotContainsString('16:00', (string) $reply);
     }
 
+    public function test_past_events_and_a_finished_today_are_left_out(): void
+    {
+        $now = Carbon::parse('2026-12-06 21:00:00', 'America/Manaus');
+        $json = json_encode([
+            'data' => [
+                ['id' => 118, 'nome' => 'Quarta', 'data_inicio' => '2026-12-09'],
+                ['id' => 115, 'nome' => 'Sexta', 'data_inicio' => '2026-12-04'],
+                ['id' => 116, 'nome' => 'Sábado', 'data_inicio' => '2026-12-05'],
+                ['id' => 117, 'nome' => 'Hoje', 'data_inicio' => '2026-12-06'],
+            ],
+        ]);
+        $asked = [];
+
+        $attached = (new VisitSlots)->attachToEvents((string) $json, function (int $id) use (&$asked): string {
+            $asked[] = $id;
+
+            return $this->tickets();
+        }, $now, '2026-12-06');
+        $result = json_decode($attached, true);
+        $reply = (string) (new VisitSlots)->reply($attached, '2026-12-06', 'https://www.miranteedileusaloz.com.br');
+
+        $this->assertSame(['Quarta'], array_column($result['data'], 'nome'));
+        $this->assertSame([118, 117], $asked);
+        $this->assertSame(3, $result['eventos_encerrados_omitidos']);
+        $this->assertStringStartsWith('Boa notícia: ainda há vagas para quarta-feira, 09/12!', $reply);
+        $this->assertStringNotContainsString('04/12', $reply);
+        $this->assertStringNotContainsString('05/12', $reply);
+        $this->assertStringNotContainsString('06/12', $reply);
+    }
+
+    public function test_only_past_events_means_no_upcoming_dates(): void
+    {
+        $now = Carbon::parse('2026-12-06 10:00:00', 'America/Manaus');
+        $json = json_encode([
+            'data' => [
+                ['id' => 115, 'nome' => 'Sexta', 'data_inicio' => '2026-12-04'],
+                ['id' => 116, 'nome' => 'Sábado', 'data_inicio' => '2026-12-05'],
+            ],
+        ]);
+
+        $attached = (new VisitSlots)->attachToEvents((string) $json, fn (): string => $this->tickets(), $now, '2026-12-06');
+        $reply = (string) (new VisitSlots)->reply($attached, '2026-12-06', 'https://www.miranteedileusaloz.com.br');
+
+        $this->assertStringStartsWith('No momento não há próximas datas de visitação abertas.', $reply);
+        $this->assertStringNotContainsString('04/12', $reply);
+    }
+
     public function test_a_fully_booked_day_gets_a_plain_answer_instead_of_a_list(): void
     {
         $json = json_encode([
