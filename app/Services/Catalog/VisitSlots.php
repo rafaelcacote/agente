@@ -167,7 +167,13 @@ final class VisitSlots
         return $this->encode($this->withInstructions($data, $extra));
     }
 
-    public function reply(string $json, ?string $today = null, ?string $site = null): ?string
+    public const PERIODO_DIA = 'dia';
+
+    public const PERIODO_PROXIMOS = 'proximos';
+
+    public const PERIODO_AMANHA = 'amanha';
+
+    public function reply(string $json, ?string $today = null, ?string $site = null, string $period = self::PERIODO_DIA): ?string
     {
         $data = json_decode($json, true);
 
@@ -176,6 +182,10 @@ final class VisitSlots
         }
 
         $events = $this->eventsWithGrade($data);
+
+        if ($period !== self::PERIODO_DIA && $today !== null && is_array($data['data'] ?? null)) {
+            return $this->laterReply($events, $today, $site, $period);
+        }
 
         if ($events === [] && ($data['data'] ?? null) === [] && (int) ($data['eventos_encerrados_omitidos'] ?? 0) > 0) {
             $site = is_string($site) ? rtrim($site, '/') : '';
@@ -222,6 +232,99 @@ final class VisitSlots
         $blocks[] = $this->closing($anyOpen, $site);
 
         return implode("\n\n", $blocks);
+    }
+
+    /** @param  array<int, array<string, mixed>>  $events */
+    private function laterReply(array $events, string $today, ?string $site, string $period): string
+    {
+        $tomorrow = date('Y-m-d', (int) strtotime($today.' 12:00:00 +1 day'));
+        $wanted = [];
+        $todayEvent = null;
+
+        foreach ($events as $event) {
+            $day = $this->eventDay($event);
+
+            if ($day === $today) {
+                $todayEvent = $event;
+
+                continue;
+            }
+
+            if ($day === null || $day < $today) {
+                continue;
+            }
+
+            if ($period === self::PERIODO_AMANHA && $day !== $tomorrow) {
+                continue;
+            }
+
+            $wanted[] = $event;
+        }
+
+        $blocks = [];
+        $anyOpen = false;
+
+        foreach ($wanted as $event) {
+            $horarios = is_array($event['horarios'] ?? null) ? $event['horarios'] : [];
+            $aviso = $event['horarios_aviso'] ?? null;
+
+            if ($horarios === [] && is_string($aviso) && str_contains($aviso, 'Não foi possível')) {
+                $blocks[] = 'Não consegui consultar os horários de '.$this->when($this->eventDay($event), $today).' agora.';
+
+                continue;
+            }
+
+            $block = $this->gradeText($this->eventDay($event), $horarios, (int) ($event['horarios_encerrados_omitidos'] ?? 0), $today);
+            $blocks[] = $block['text'];
+            $anyOpen = $anyOpen || $block['open'];
+        }
+
+        if ($blocks !== []) {
+            $blocks[] = $this->closing($anyOpen, $site);
+
+            return implode("\n\n", $blocks);
+        }
+
+        $lines = [$period === self::PERIODO_AMANHA
+            ? 'Ainda não há visitação aberta para '.$this->when($tomorrow, $today).'. 😕'
+            : 'Por enquanto não há visitação prevista para os próximos dias. 😕'];
+
+        $todayNote = $this->todayNote($todayEvent, $today);
+
+        if ($todayNote !== null) {
+            $lines[] = $todayNote;
+        }
+
+        $site = is_string($site) ? rtrim($site, '/') : '';
+        $lines[] = $site === ''
+            ? 'As novas datas são liberadas toda semana, então vale conferir de novo em breve.'
+            : "As novas datas são liberadas toda semana, então vale conferir de novo em breve: {$site}";
+
+        return implode("\n\n", $lines);
+    }
+
+    /** @param  array<string, mixed>|null  $event */
+    private function todayNote(?array $event, string $today): ?string
+    {
+        if ($event === null) {
+            return null;
+        }
+
+        $open = [];
+
+        foreach (is_array($event['horarios'] ?? null) ? $event['horarios'] : [] as $row) {
+            if (is_array($row) && in_array($row['situacao'] ?? '', ['disponivel', 'em_andamento'], true)) {
+                $open[] = (string) ($row['horario'] ?? '');
+            }
+        }
+
+        $label = $this->when($today, $today);
+
+        if ($open === []) {
+            return 'E '.$label.' as vagas já se esgotaram.';
+        }
+
+        return ucfirst($label).' ainda tem vaga às '.$this->joinTimes($open).'. Quer aproveitar?';
     }
 
     private function closing(bool $anyOpen, ?string $site): string
