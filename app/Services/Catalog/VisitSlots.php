@@ -158,18 +158,25 @@ final class VisitSlots
         $blocks = [];
 
         foreach ($events as $event) {
+            $horarios = is_array($event['horarios'] ?? null) ? $event['horarios'] : [];
+            $aviso = $event['horarios_aviso'] ?? null;
+
+            if ($horarios === [] && is_string($aviso) && str_contains($aviso, 'Não foi possível')) {
+                continue;
+            }
+
             $blocks[] = $this->gradeText(
                 is_string($event['nome'] ?? null) ? $event['nome'] : null,
                 $this->eventDay($event),
-                is_array($event['horarios'] ?? null) ? $event['horarios'] : [],
+                $horarios,
                 (int) ($event['horarios_encerrados_omitidos'] ?? 0),
-                $event['horarios_aviso'] ?? null,
+                $aviso,
                 $today,
                 $site,
             );
         }
 
-        return implode("\n\n", $blocks);
+        return $blocks === [] ? null : implode("\n\n", $blocks);
     }
 
     /**

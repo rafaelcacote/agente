@@ -26,7 +26,7 @@ class SiteCatalogTest extends TestCase
                     ->contains(fn (array $message) => ($message['role'] ?? '') === 'tool');
 
                 if (! $alreadyConsulted) {
-                    $this->assertSame('required', $request->data()['tool_choice'] ?? null);
+                    $this->assertSame('listar_eventos', $request->data()['tool_choice']['function']['name'] ?? null);
                     $system = collect($request->data()['messages'] ?? [])->first(fn (array $message) => ($message['role'] ?? '') === 'system');
                     $this->assertStringContainsString('prevalecem sobre o texto do prompt', (string) ($system['content'] ?? ''));
 
@@ -398,6 +398,84 @@ class SiteCatalogTest extends TestCase
         Http::assertNotSent(fn ($request) => $request->url() === $this->site.'/api/events/117/tickets');
     }
 
+    public function test_a_follow_up_about_today_stays_on_the_event_grade(): void
+    {
+        config([
+            'openai.api_key' => 'test-key',
+            'openai.timezone' => 'America/Manaus',
+        ]);
+        Carbon::setTestNow(Carbon::parse('2026-12-06 10:00:00', 'America/Manaus'));
+        $this->tenant(true);
+
+        try {
+            Http::fake(function ($request) {
+                if (str_contains($request->url(), 'chat/completions')) {
+                    $consulted = collect($request->data()['messages'] ?? [])
+                        ->contains(fn (array $message) => ($message['role'] ?? '') === 'tool');
+
+                    if (! $consulted) {
+                        $this->assertSame('listar_eventos', $request->data()['tool_choice']['function']['name'] ?? null);
+
+                        return $this->openAI([
+                            'role' => 'assistant',
+                            'content' => null,
+                            'tool_calls' => [[
+                                'id' => 'call_eventos',
+                                'type' => 'function',
+                                'function' => ['name' => 'listar_eventos', 'arguments' => '{}'],
+                            ]],
+                        ]);
+                    }
+
+                    return $this->openAI([
+                        'role' => 'assistant',
+                        'content' => 'Não há compromissos para hoje, 06/12/2026.',
+                    ]);
+                }
+
+                if ($request->url() === $this->site.'/api/events') {
+                    return Http::response([
+                        'success' => true,
+                        'data' => [
+                            $this->event(115, '2026-12-04', 'Visitação Mirante - INGRESSO GRATUITO'),
+                            $this->event(116, '2026-12-05', 'Visitação Mirante - INGRESSO GRATUITO - 05/12'),
+                            $this->event(117, '2026-12-06', 'Visitação Mirante - INGRESSO GRATUITO - 06/12'),
+                        ],
+                    ]);
+                }
+
+                if ($request->url() === $this->site.'/api/events/117/tickets') {
+                    return Http::response([
+                        'success' => true,
+                        'data' => [
+                            $this->sector('15:00', 'Setor esgotado', 0),
+                            $this->sector('17:30', null, 0),
+                        ],
+                    ]);
+                }
+
+                return Http::response('inesperado', 500);
+            });
+
+            $reply = $this->postJson('/api/chat/message', [
+                'message' => 'e para hoje quais que temos',
+                'tenant_slug' => 'mirante',
+            ])->assertOk()->json('data.reply.content');
+        } finally {
+            Carbon::setTestNow();
+        }
+
+        $this->assertStringContainsString('Hoje, 06/12/2026', (string) $reply);
+        $this->assertStringContainsString("Esgotados:\n- 15:00", (string) $reply);
+        $this->assertStringContainsString("Ainda não liberados:\n- 17:30", (string) $reply);
+        $this->assertStringNotContainsString('Não há compromissos', (string) $reply);
+        $this->assertStringNotContainsString('04/12/2026', (string) $reply);
+        $this->assertStringNotContainsString('05/12/2026', (string) $reply);
+        Http::assertSent(fn ($request) => $request->url() === $this->site.'/api/events/117/tickets');
+        Http::assertNotSent(fn ($request) => $request->url() === $this->site.'/api/events/115/tickets');
+        Http::assertNotSent(fn ($request) => $request->url() === $this->site.'/api/events/116/tickets');
+    }
+
     public function test_a_site_without_registered_apis_does_not_receive_tools(): void
     {
         config(['openai.api_key' => 'test-key']);
@@ -561,6 +639,18 @@ class SiteCatalogTest extends TestCase
                 'path' => '/api/boavista/noticias',
                 'query' => [],
             ],
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function event(int $id, string $day, string $name): array
+    {
+        return [
+            'id' => $id,
+            'nome' => $name,
+            'data_inicio' => $day,
+            'hora_inicio' => '15:00:00',
+            'hora_fim' => '20:30:00',
         ];
     }
 

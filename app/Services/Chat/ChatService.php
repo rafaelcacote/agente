@@ -292,13 +292,13 @@ class ChatService
 
         $response['content'] = $response['content'] ?: 'Não consegui consultar os dados do site agora.';
 
-        $visitHours = $this->asksForVisitHours($messages);
-        $grade = $visitHours ? $this->visitGrade($messages, $today, $baseUrl) : null;
+        $eventCatalog = $runner !== null && $runner->has('listar_eventos') && $this->asksForEventCatalog($messages);
+        $grade = $eventCatalog ? $this->visitGrade($messages, $today, $baseUrl) : null;
 
         if (is_string($grade)) {
             $response['content'] = $grade;
         } elseif ($askedToday && ! $sawToday && ($sawOtherDay || $sawEmpty)) {
-            $response['content'] = $visitHours
+            $response['content'] = $eventCatalog
                 ? 'Não há visitação com horários para hoje, '.SameDayRecords::label($today).'.'
                 : 'Não há compromissos para hoje, '.SameDayRecords::label($today).'.';
         }
@@ -366,7 +366,7 @@ class ChatService
             return null;
         }
 
-        if ($this->asksForVisitHours($messages) && $runner->has('listar_eventos')) {
+        if ($this->asksForEventCatalog($messages) && $runner->has('listar_eventos')) {
             return ['type' => 'function', 'function' => ['name' => 'listar_eventos']];
         }
 
@@ -395,9 +395,47 @@ class ChatService
     }
 
     /** @param  array<int, array<string, mixed>>  $messages */
-    private function asksForVisitHours(array $messages): bool
+    private function asksForEventCatalog(array $messages): bool
     {
-        return preg_match('/hor[aá]rio|dispon[ií]v|esgotad|ingresso/u', $this->lastUserText($messages)) === 1;
+        $last = $this->lastUserText($messages);
+
+        if (preg_match('/evento|hor[aá]rio|dispon[ií]v|esgotad|ingresso|visita/u', $last) === 1) {
+            return true;
+        }
+
+        if (preg_match('/\bhoje\b/u', $last) !== 1) {
+            return false;
+        }
+
+        if (preg_match('/\bquais\b|\btemos\b|\bo que\b|\bque temos\b/u', $last) === 1) {
+            return true;
+        }
+
+        return $this->recentlyAboutEvents($messages, $last);
+    }
+
+    /** @param  array<int, array<string, mixed>>  $messages */
+    private function recentlyAboutEvents(array $messages, string $last): bool
+    {
+        foreach ($messages as $message) {
+            $role = $message['role'] ?? '';
+
+            if ($role !== 'user' && $role !== 'assistant') {
+                continue;
+            }
+
+            $text = mb_strtolower((string) ($message['content'] ?? ''));
+
+            if ($text === '' || $text === $last) {
+                continue;
+            }
+
+            if (preg_match('/evento|visita|ingresso|hor[aá]rio|mirante|esgotad|vaga/u', $text) === 1) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @param  array<int, array<string, mixed>>  $messages */
