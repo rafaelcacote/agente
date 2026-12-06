@@ -537,6 +537,67 @@ class SiteCatalogTest extends TestCase
         }
     }
 
+    public function test_questions_that_are_not_about_slots_keep_the_model_answer(): void
+    {
+        config([
+            'openai.api_key' => 'test-key',
+            'openai.timezone' => 'America/Manaus',
+        ]);
+        Carbon::setTestNow(Carbon::parse('2026-12-06 10:49:00', 'America/Manaus'));
+        $this->beforeApplicationDestroyed(fn () => Carbon::setTestNow());
+        $this->tenant(true);
+
+        Http::fake(function ($request) {
+            if (str_contains($request->url(), 'chat/completions')) {
+                $this->assertArrayNotHasKey('tool_choice', $request->data());
+                $consulted = collect($request->data()['messages'] ?? [])
+                    ->contains(fn (array $message) => ($message['role'] ?? '') === 'tool');
+
+                if (! $consulted) {
+                    return $this->openAI([
+                        'role' => 'assistant',
+                        'content' => null,
+                        'tool_calls' => [[
+                            'id' => 'call_eventos',
+                            'type' => 'function',
+                            'function' => ['name' => 'listar_eventos', 'arguments' => '{}'],
+                        ]],
+                    ]);
+                }
+
+                return $this->openAI(['role' => 'assistant', 'content' => 'Resposta do prompt.']);
+            }
+
+            if ($request->url() === $this->site.'/api/events') {
+                return Http::response(['success' => true, 'data' => [$this->event(117, '2026-12-06', 'Hoje')]]);
+            }
+
+            if ($request->url() === $this->site.'/api/events/117/tickets') {
+                return Http::response(['success' => true, 'data' => [$this->sector('18:00', 'Setor esgotado', 0)]]);
+            }
+
+            return Http::response('inesperado', 500);
+        });
+
+        $questions = [
+            'qual o valor do ingresso?',
+            'quanto custa o ingresso?',
+            'o ingresso é gratuito?',
+            'criança de 2 anos precisa de ingresso?',
+            'posso levar meu cachorro hoje?',
+            'esqueci a senha do login',
+            'e se chover hoje?',
+            'como agendo um grupo da escola?',
+        ];
+
+        foreach ($questions as $question) {
+            $this->postJson('/api/chat/message', [
+                'message' => $question,
+                'tenant_slug' => 'mirante',
+            ])->assertOk()->assertJsonPath('data.reply.content', 'Resposta do prompt.');
+        }
+    }
+
     public function test_a_site_without_registered_apis_does_not_receive_tools(): void
     {
         config(['openai.api_key' => 'test-key']);
