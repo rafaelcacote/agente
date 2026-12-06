@@ -15,74 +15,29 @@ class SiteCatalogTest extends TestCase
 
     private string $site = 'https://www.miranteedileusaloz.com.br';
 
-    public function test_the_agent_consults_the_event_list_before_answering(): void
+    public function test_the_model_sees_one_slot_consultation_instead_of_the_raw_event_apis(): void
     {
         config(['openai.api_key' => 'test-key']);
-        Carbon::setTestNow(Carbon::parse('2026-07-20 10:00:00', 'America/Manaus'));
-        $this->beforeApplicationDestroyed(fn () => Carbon::setTestNow());
         $this->tenant(true);
 
-        Http::fake(function ($request) {
-            if (str_contains($request->url(), 'chat/completions')) {
-                $alreadyConsulted = collect($request->data()['messages'] ?? [])
-                    ->contains(fn (array $message) => ($message['role'] ?? '') === 'tool');
+        Http::preventStrayRequests();
+        Http::fake([
+            '*/chat/completions' => function ($request) {
+                $names = collect($request->data()['tools'] ?? [])->pluck('function.name')->all();
+                $this->assertSame(['consultar_horarios', 'detalhe_evento', 'listar_noticias'], $names);
+                $this->assertArrayNotHasKey('tool_choice', $request->data());
 
-                if (! $alreadyConsulted) {
-                    $this->assertSame('listar_eventos', $request->data()['tool_choice']['function']['name'] ?? null);
-                    $system = collect($request->data()['messages'] ?? [])->first(fn (array $message) => ($message['role'] ?? '') === 'system');
-                    $this->assertStringContainsString('prevalecem sobre o texto do prompt', (string) ($system['content'] ?? ''));
+                $periods = collect($request->data()['tools'])->firstWhere('function.name', 'consultar_horarios')['function']['parameters']['properties']['periodo']['enum'];
+                $this->assertSame(['hoje', 'amanha', 'proximos_dias', 'data', 'a_partir_de_hoje'], $periods);
 
-                    return $this->openAI([
-                        'role' => 'assistant',
-                        'content' => null,
-                        'tool_calls' => [[
-                            'id' => 'call_eventos',
-                            'type' => 'function',
-                            'function' => [
-                                'name' => 'listar_eventos',
-                                'arguments' => '{}',
-                            ],
-                        ]],
-                    ]);
-                }
+                $system = (string) ($request->data()['messages'][0]['content'] ?? '');
+                $this->assertStringContainsString('chame consultar_horarios antes de responder', $system);
 
-                return $this->openAI([
-                    'role' => 'assistant',
-                    'content' => 'A visitação é dia 22 de julho e o ingresso é gratuito.',
-                ]);
-            }
+                return $this->openAI(['role' => 'assistant', 'content' => 'Olá!']);
+            },
+        ]);
 
-            if ($request->url() === $this->site.'/api/events') {
-                return Http::response([
-                    'success' => true,
-                    'data' => [[
-                        'id' => 33,
-                        'nome' => 'Visitação Mirante - INGRESSO GRATUITO',
-                        'data_inicio' => '2026-07-22',
-                        'hora_inicio' => '15:00:00',
-                        'local' => 'Mirante Edileusa Lóz',
-                        'ativo' => 1,
-                        'estatisticas' => [
-                            'capacidade_total' => 720,
-                            'vendidos_total' => 136,
-                            'ocupacao_percentual' => 18.89,
-                            'valor_min' => 0,
-                            'valor_max' => 0,
-                        ],
-                    ]],
-                ]);
-            }
-
-            return Http::response('inesperado', 500);
-        });
-
-        $this->postJson('/api/chat/message', [
-            'message' => 'Quais eventos têm?',
-            'tenant_slug' => 'mirante',
-        ])->assertOk()
-            ->assertJsonPath('data.reply.content', 'A visitação é dia 22 de julho e o ingresso é gratuito.');
-
-        Http::assertSent(fn ($request) => $request->url() === $this->site.'/api/events');
+        $this->assertSame('Olá!', $this->ask('Quais eventos têm?'));
     }
 
     public function test_a_tenant_without_a_site_does_not_receive_tools(): void
@@ -207,395 +162,177 @@ class SiteCatalogTest extends TestCase
         Http::assertSent(fn ($request) => $request->url() === $this->site.'/api/events/99');
     }
 
-    public function test_sold_out_slot_is_the_one_with_a_message_and_no_tickets(): void
+    public function test_the_model_picks_today_and_gets_only_the_slots_that_have_not_ended(): void
     {
-        config(['openai.api_key' => 'test-key']);
-        $this->tenant(true);
-        $toolBody = null;
+        $this->at('2026-12-05 17:10:00');
+        $chatCalls = 0;
 
-        Http::fake(function ($request) use (&$toolBody) {
-            if (str_contains($request->url(), 'chat/completions')) {
-                $tool = collect($request->data()['messages'] ?? [])->first(fn (array $message) => ($message['role'] ?? '') === 'tool');
+        $this->fakeSite(
+            ['periodo' => 'hoje'],
+            [
+                $this->event(116, '2026-12-05', 'Visitação Mirante - INGRESSO GRATUITO'),
+                $this->event(117, '2026-12-06', 'Amanhã'),
+            ],
+            [116 => [
+                $this->sector('15:00', null, 35),
+                $this->sector('16:00', 'Setor esgotado', 0),
+                $this->sector('17:00', 'Setor esgotado', 0),
+                $this->sector('17:30', null, 0),
+                $this->sector('18:30', null, 35),
+                ['nome' => 'Fetec', 'ingressos' => []],
+            ]],
+            $chatCalls,
+            function (array $payload): void {
+                $system = (string) ($payload['messages'][0]['content'] ?? '');
+                $this->assertStringContainsString('sábado, 05/12/2026', $system);
+                $this->assertStringContainsString('Agora são 17:10', $system);
+            },
+        );
 
-                if ($tool === null) {
-                    return $this->openAI([
-                        'role' => 'assistant',
-                        'content' => null,
-                        'tool_calls' => [[
-                            'id' => 'call_tickets',
-                            'type' => 'function',
-                            'function' => ['name' => 'ingressos_evento', 'arguments' => '{"id":33}'],
-                        ]],
-                    ]);
-                }
+        $reply = $this->ask('quais os horarios tem disponiveis para hoje?');
 
-                $toolBody = (string) $tool['content'];
-
-                return $this->openAI([
-                    'role' => 'assistant',
-                    'content' => 'O horário de 17:30 está esgotado.',
-                ]);
-            }
-
-            if ($request->url() === $this->site.'/api/events') {
-                return Http::response([
-                    'success' => true,
-                    'data' => [['id' => 33, 'nome' => 'Visitação', 'ativo' => 1, 'estatisticas' => []]],
-                ]);
-            }
-
-            if ($request->url() === $this->site.'/api/events/33/tickets') {
-                return Http::response([
-                    'success' => true,
-                    'data' => [
-                        [
-                            'nome' => '15:00',
-                            'mensagem' => 'Ingressos esgotados!',
-                            'ingressos' => [[
-                                'nome' => 'Entrada 15:00h',
-                                'mostrar_esgotado' => 0,
-                                'lotes' => [[
-                                    'nome' => 'Gratuita',
-                                    'valor_total' => 0,
-                                    'quantidade' => 35,
-                                ]],
-                            ]],
-                        ],
-                        [
-                            'nome' => '17:30',
-                            'mensagem' => 'Ingressos esgotados!',
-                            'ingressos' => [],
-                        ],
-                    ],
-                ]);
-            }
-
-            return Http::response('inesperado', 500);
-        });
-
-        $this->postJson('/api/chat/message', [
-            'message' => 'Quais horários têm ingresso?',
-            'tenant_slug' => 'mirante',
-        ])->assertOk();
-
-        $decoded = json_decode((string) $toolBody, true);
-        $this->assertSame('Ingressos esgotados!', $decoded['data'][1]['mensagem']);
-        $this->assertSame([], $decoded['data'][1]['ingressos']);
-        $this->assertSame(35, $decoded['data'][0]['ingressos'][0]['lotes'][0]['quantidade']);
-        $this->assertSame('disponivel', $decoded['horarios'][0]['situacao']);
-        $this->assertSame('esgotado', $decoded['horarios'][1]['situacao']);
-    }
-
-    public function test_today_after_seventeen_only_lists_slots_that_have_not_ended(): void
-    {
-        config([
-            'openai.api_key' => 'test-key',
-            'openai.timezone' => 'America/Manaus',
-        ]);
-        Carbon::setTestNow(Carbon::parse('2026-12-05 17:10:00', 'America/Manaus'));
-        $this->tenant(true);
-        $toolBody = null;
-
-        try {
-            Http::fake(function ($request) use (&$toolBody) {
-                if (str_contains($request->url(), 'chat/completions')) {
-                    $tool = collect($request->data()['messages'] ?? [])->first(fn (array $message) => ($message['role'] ?? '') === 'tool');
-
-                    if ($tool === null) {
-                        $system = collect($request->data()['messages'] ?? [])->first(fn (array $message) => ($message['role'] ?? '') === 'system');
-                        $this->assertStringContainsString('Agora são 17:10', (string) ($system['content'] ?? ''));
-                        $this->assertSame('listar_eventos', $request->data()['tool_choice']['function']['name'] ?? null);
-
-                        return $this->openAI([
-                            'role' => 'assistant',
-                            'content' => null,
-                            'tool_calls' => [[
-                                'id' => 'call_eventos',
-                                'type' => 'function',
-                                'function' => ['name' => 'listar_eventos', 'arguments' => '{}'],
-                            ]],
-                        ]);
-                    }
-
-                    $toolBody = (string) $tool['content'];
-
-                    return $this->openAI([
-                        'role' => 'assistant',
-                        'content' => 'Não há compromissos para hoje, 05/12/2026.',
-                    ]);
-                }
-
-                if ($request->url() === $this->site.'/api/events') {
-                    return Http::response([
-                        'success' => true,
-                        'data' => [
-                            [
-                                'id' => 116,
-                                'nome' => 'Visitação Mirante - INGRESSO GRATUITO',
-                                'data_inicio' => '2026-12-05',
-                                'hora_inicio' => '15:00:00',
-                                'hora_fim' => '20:30:00',
-                                'estatisticas' => [
-                                    'capacidade_total' => 720,
-                                    'vendidos_total' => 354,
-                                    'valor_min' => 0,
-                                ],
-                            ],
-                            [
-                                'id' => 117,
-                                'nome' => 'Amanhã',
-                                'data_inicio' => '2026-12-06',
-                                'hora_inicio' => '15:00:00',
-                                'hora_fim' => '20:30:00',
-                            ],
-                        ],
-                    ]);
-                }
-
-                if ($request->url() === $this->site.'/api/events/116/tickets') {
-                    return Http::response([
-                        'success' => true,
-                        'data' => [
-                            $this->sector('15:00', null, 35),
-                            $this->sector('16:00', 'Setor esgotado', 0),
-                            $this->sector('17:00', 'Setor esgotado', 0),
-                            $this->sector('17:30', null, 0),
-                            $this->sector('18:30', null, 35),
-                            ['nome' => 'Fetec', 'ingressos' => []],
-                        ],
-                    ]);
-                }
-
-                return Http::response('inesperado', 500);
-            });
-
-            $reply = $this->postJson('/api/chat/message', [
-                'message' => 'quais os horarios tem disponiveis para hoje?',
-                'tenant_slug' => 'mirante',
-            ])->assertOk()->json('data.reply.content');
-        } finally {
-            Carbon::setTestNow();
-        }
-
-        $decoded = json_decode((string) $toolBody, true);
-        $horarios = $decoded['data'][0]['horarios'];
-
-        $this->assertCount(1, $decoded['data']);
-        $this->assertSame(['17:00', '17:30', '18:30'], array_column($horarios, 'horario'));
-        $this->assertSame(['esgotado', 'nao_liberado', 'disponivel'], array_column($horarios, 'situacao'));
-        $this->assertSame(35, $horarios[2]['vagas']);
-        $this->assertSame(2, $decoded['data'][0]['horarios_encerrados_omitidos']);
-        $this->assertArrayNotHasKey('hora_inicio', $decoded['data'][0]);
-        $this->assertArrayNotHasKey('estatisticas', $decoded['data'][0]);
-        $this->assertStringNotContainsString('15:00', (string) $toolBody);
-        $this->assertStringNotContainsString('16:00', (string) $toolBody);
-        $this->assertStringNotContainsString('Fetec', (string) $toolBody);
-        $this->assertStringContainsString('ainda há vagas para hoje (05/12)', (string) $reply);
-        $this->assertStringContainsString('- 18:30 — 35 vagas', (string) $reply);
-        $this->assertStringContainsString('Já esgotados: 17:00.', (string) $reply);
-        $this->assertStringContainsString('O horário das 17:30 ainda não foi liberado', (string) $reply);
-        $this->assertStringNotContainsString('Não há compromissos', (string) $reply);
-        $this->assertStringNotContainsString('15:00', (string) $reply);
-        Http::assertSent(fn ($request) => $request->url() === $this->site.'/api/events/116/tickets');
+        $this->assertSame(1, $chatCalls);
+        $this->assertStringStartsWith('Boa notícia: ainda há vagas para hoje (05/12)!', $reply);
+        $this->assertStringContainsString('- 18:30 — 35 vagas', $reply);
+        $this->assertStringContainsString('Já esgotados: 17:00.', $reply);
+        $this->assertStringContainsString('O horário das 17:30 ainda não foi liberado', $reply);
+        $this->assertStringNotContainsString('15:00', $reply);
+        $this->assertStringNotContainsString('16:00', $reply);
+        $this->assertStringNotContainsString('Fetec', $reply);
         Http::assertNotSent(fn ($request) => $request->url() === $this->site.'/api/events/117/tickets');
     }
 
-    public function test_a_follow_up_about_today_stays_on_the_event_grade(): void
+    public function test_upcoming_days_leave_past_dates_and_today_out(): void
     {
-        config([
-            'openai.api_key' => 'test-key',
-            'openai.timezone' => 'America/Manaus',
-        ]);
-        Carbon::setTestNow(Carbon::parse('2026-12-06 10:00:00', 'America/Manaus'));
-        $this->tenant(true);
+        $this->at('2026-12-06 10:40:00');
+        $chatCalls = 0;
 
-        try {
-            Http::fake(function ($request) {
-                if (str_contains($request->url(), 'chat/completions')) {
-                    $consulted = collect($request->data()['messages'] ?? [])
-                        ->contains(fn (array $message) => ($message['role'] ?? '') === 'tool');
+        $this->fakeSite(
+            ['periodo' => 'proximos_dias'],
+            [
+                $this->event(115, '2026-12-04', 'Sexta'),
+                $this->event(116, '2026-12-05', 'Sábado'),
+                $this->event(117, '2026-12-06', 'Hoje'),
+            ],
+            [117 => [$this->sector('18:00', 'Setor esgotado', 0)]],
+            $chatCalls,
+        );
 
-                    if (! $consulted) {
-                        $this->assertSame('listar_eventos', $request->data()['tool_choice']['function']['name'] ?? null);
+        $reply = $this->ask('sem ser hoje nos temos eventos?');
 
-                        return $this->openAI([
-                            'role' => 'assistant',
-                            'content' => null,
-                            'tool_calls' => [[
-                                'id' => 'call_eventos',
-                                'type' => 'function',
-                                'function' => ['name' => 'listar_eventos', 'arguments' => '{}'],
-                            ]],
-                        ]);
-                    }
-
-                    return $this->openAI([
-                        'role' => 'assistant',
-                        'content' => 'Não há compromissos para hoje, 06/12/2026.',
-                    ]);
-                }
-
-                if ($request->url() === $this->site.'/api/events') {
-                    return Http::response([
-                        'success' => true,
-                        'data' => [
-                            $this->event(115, '2026-12-04', 'Visitação Mirante - INGRESSO GRATUITO'),
-                            $this->event(116, '2026-12-05', 'Visitação Mirante - INGRESSO GRATUITO - 05/12'),
-                            $this->event(117, '2026-12-06', 'Visitação Mirante - INGRESSO GRATUITO - 06/12'),
-                        ],
-                    ]);
-                }
-
-                if ($request->url() === $this->site.'/api/events/117/tickets') {
-                    return Http::response([
-                        'success' => true,
-                        'data' => [
-                            $this->sector('15:00', 'Setor esgotado', 0),
-                            $this->sector('17:30', null, 0),
-                        ],
-                    ]);
-                }
-
-                return Http::response('inesperado', 500);
-            });
-
-            $reply = $this->postJson('/api/chat/message', [
-                'message' => 'e para hoje quais que temos',
-                'tenant_slug' => 'mirante',
-            ])->assertOk()->json('data.reply.content');
-        } finally {
-            Carbon::setTestNow();
-        }
-
-        $this->assertStringStartsWith('Poxa, não há mais vagas para hoje (06/12)', (string) $reply);
-        $this->assertStringContainsString('o horário das 17:30 ainda não foi liberado', (string) $reply);
-        $this->assertStringContainsString('Que tal escolher outro dia?', (string) $reply);
-        $this->assertStringNotContainsString('Não há compromissos', (string) $reply);
-        $this->assertStringNotContainsString('04/12/2026', (string) $reply);
-        $this->assertStringNotContainsString('05/12/2026', (string) $reply);
-        Http::assertSent(fn ($request) => $request->url() === $this->site.'/api/events/117/tickets');
+        $this->assertStringStartsWith('Por enquanto não há visitação prevista para os próximos dias.', $reply);
+        $this->assertStringContainsString('E hoje (06/12) as vagas já se esgotaram.', $reply);
+        $this->assertStringNotContainsString('04/12', $reply);
+        $this->assertStringNotContainsString('05/12', $reply);
         Http::assertNotSent(fn ($request) => $request->url() === $this->site.'/api/events/115/tickets');
         Http::assertNotSent(fn ($request) => $request->url() === $this->site.'/api/events/116/tickets');
     }
 
-    public function test_questions_about_later_days_do_not_answer_with_today(): void
+    public function test_a_date_that_already_passed_is_not_listed(): void
+    {
+        $this->at('2026-12-06 10:40:00');
+        $chatCalls = 0;
+
+        $this->fakeSite(
+            ['periodo' => 'data', 'data' => '2026-12-04'],
+            [$this->event(115, '2026-12-04', 'Sexta')],
+            [],
+            $chatCalls,
+        );
+
+        $this->assertSame('O dia 04/12 já passou. Quer que eu veja os próximos dias?', $this->ask('e na sexta dia 4?'));
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/tickets'));
+    }
+
+    public function test_the_site_failing_gives_a_clear_answer(): void
+    {
+        $this->at('2026-12-06 10:40:00');
+        $chatCalls = 0;
+
+        $this->fakeSite(['periodo' => 'hoje'], null, [], $chatCalls);
+
+        $reply = $this->ask('tem vaga hoje?');
+
+        $this->assertStringStartsWith('Não consegui consultar os horários agora.', $reply);
+        $this->assertStringContainsString($this->site, $reply);
+    }
+
+    public function test_a_question_answered_by_the_prompt_keeps_the_model_text(): void
+    {
+        config(['openai.api_key' => 'test-key']);
+        $this->tenant(true);
+
+        Http::preventStrayRequests();
+        Http::fake([
+            '*/chat/completions' => function ($request) {
+                $this->assertArrayNotHasKey('tool_choice', $request->data());
+
+                return $this->openAI(['role' => 'assistant', 'content' => 'A entrada é gratuita! 🎉']);
+            },
+        ]);
+
+        $this->assertSame('A entrada é gratuita! 🎉', $this->ask('qual o valor do ingresso?'));
+    }
+
+    private function at(string $moment): void
     {
         config([
             'openai.api_key' => 'test-key',
             'openai.timezone' => 'America/Manaus',
         ]);
-        Carbon::setTestNow(Carbon::parse('2026-12-06 10:40:00', 'America/Manaus'));
+        Carbon::setTestNow(Carbon::parse($moment, 'America/Manaus'));
         $this->beforeApplicationDestroyed(fn () => Carbon::setTestNow());
         $this->tenant(true);
+    }
 
-        Http::fake(function ($request) {
+    private function ask(string $question): string
+    {
+        return (string) $this->postJson('/api/chat/message', [
+            'message' => $question,
+            'tenant_slug' => 'mirante',
+        ])->assertOk()->json('data.reply.content');
+    }
+
+    /**
+     * @param  array<string, string>  $arguments
+     * @param  array<int, array<string, mixed>>|null  $events
+     * @param  array<int, array<int, array<string, mixed>>>  $tickets
+     */
+    private function fakeSite(array $arguments, ?array $events, array $tickets, int &$chatCalls, ?callable $inspect = null): void
+    {
+        Http::fake(function ($request) use ($arguments, $events, $tickets, &$chatCalls, $inspect) {
             if (str_contains($request->url(), 'chat/completions')) {
-                $consulted = collect($request->data()['messages'] ?? [])
-                    ->contains(fn (array $message) => ($message['role'] ?? '') === 'tool');
+                $chatCalls++;
 
-                if (! $consulted) {
-                    return $this->openAI([
-                        'role' => 'assistant',
-                        'content' => null,
-                        'tool_calls' => [[
-                            'id' => 'call_eventos',
-                            'type' => 'function',
-                            'function' => ['name' => 'listar_eventos', 'arguments' => '{}'],
-                        ]],
-                    ]);
+                if ($inspect !== null) {
+                    $inspect($request->data());
                 }
 
-                return $this->openAI(['role' => 'assistant', 'content' => 'Não há compromissos para hoje.']);
-            }
-
-            if ($request->url() === $this->site.'/api/events') {
-                return Http::response([
-                    'success' => true,
-                    'data' => [
-                        $this->event(116, '2026-12-05', 'Sábado'),
-                        $this->event(117, '2026-12-06', 'Hoje'),
-                    ],
+                return $this->openAI([
+                    'role' => 'assistant',
+                    'content' => null,
+                    'tool_calls' => [[
+                        'id' => 'call_horarios',
+                        'type' => 'function',
+                        'function' => ['name' => 'consultar_horarios', 'arguments' => (string) json_encode($arguments)],
+                    ]],
                 ]);
             }
 
-            if ($request->url() === $this->site.'/api/events/117/tickets') {
-                return Http::response(['success' => true, 'data' => [$this->sector('18:00', 'Setor esgotado', 0)]]);
-            }
-
-            return Http::response('inesperado', 500);
-        });
-
-        foreach (['quais proximos eventos?', 'nos temos eventos previstos para depois de hoje?', 'sem ser hoje nos temos eventos?'] as $question) {
-            $reply = (string) $this->postJson('/api/chat/message', [
-                'message' => $question,
-                'tenant_slug' => 'mirante',
-            ])->assertOk()->json('data.reply.content');
-
-            $this->assertStringStartsWith('Por enquanto não há visitação prevista para os próximos dias.', $reply, $question);
-            $this->assertStringContainsString('E hoje (06/12) as vagas já se esgotaram.', $reply, $question);
-            $this->assertStringNotContainsString('05/12', $reply, $question);
-        }
-    }
-
-    public function test_questions_that_are_not_about_slots_keep_the_model_answer(): void
-    {
-        config([
-            'openai.api_key' => 'test-key',
-            'openai.timezone' => 'America/Manaus',
-        ]);
-        Carbon::setTestNow(Carbon::parse('2026-12-06 10:49:00', 'America/Manaus'));
-        $this->beforeApplicationDestroyed(fn () => Carbon::setTestNow());
-        $this->tenant(true);
-
-        Http::fake(function ($request) {
-            if (str_contains($request->url(), 'chat/completions')) {
-                $this->assertArrayNotHasKey('tool_choice', $request->data());
-                $consulted = collect($request->data()['messages'] ?? [])
-                    ->contains(fn (array $message) => ($message['role'] ?? '') === 'tool');
-
-                if (! $consulted) {
-                    return $this->openAI([
-                        'role' => 'assistant',
-                        'content' => null,
-                        'tool_calls' => [[
-                            'id' => 'call_eventos',
-                            'type' => 'function',
-                            'function' => ['name' => 'listar_eventos', 'arguments' => '{}'],
-                        ]],
-                    ]);
-                }
-
-                return $this->openAI(['role' => 'assistant', 'content' => 'Resposta do prompt.']);
-            }
-
             if ($request->url() === $this->site.'/api/events') {
-                return Http::response(['success' => true, 'data' => [$this->event(117, '2026-12-06', 'Hoje')]]);
+                return $events === null
+                    ? Http::response('fora do ar', 503)
+                    : Http::response(['success' => true, 'data' => $events]);
             }
 
-            if ($request->url() === $this->site.'/api/events/117/tickets') {
-                return Http::response(['success' => true, 'data' => [$this->sector('18:00', 'Setor esgotado', 0)]]);
+            foreach ($tickets as $id => $sectors) {
+                if ($request->url() === $this->site.'/api/events/'.$id.'/tickets') {
+                    return Http::response(['success' => true, 'data' => $sectors]);
+                }
             }
 
             return Http::response('inesperado', 500);
         });
-
-        $questions = [
-            'qual o valor do ingresso?',
-            'quanto custa o ingresso?',
-            'o ingresso é gratuito?',
-            'criança de 2 anos precisa de ingresso?',
-            'posso levar meu cachorro hoje?',
-            'esqueci a senha do login',
-            'e se chover hoje?',
-            'como agendo um grupo da escola?',
-        ];
-
-        foreach ($questions as $question) {
-            $this->postJson('/api/chat/message', [
-                'message' => $question,
-                'tenant_slug' => 'mirante',
-            ])->assertOk()->assertJsonPath('data.reply.content', 'Resposta do prompt.');
-        }
     }
 
     public function test_a_site_without_registered_apis_does_not_receive_tools(): void

@@ -33,12 +33,19 @@ class TenantCatalogRunner
         return false;
     }
 
-    /** @return array<int, array<string, mixed>> */
-    public function definitions(): array
+    /**
+     * @param  array<int, string>  $except
+     * @return array<int, array<string, mixed>>
+     */
+    public function definitions(array $except = []): array
     {
         $tools = [];
 
         foreach ($this->apis as $api) {
+            if (in_array($api['name'], $except, true)) {
+                continue;
+            }
+
             $properties = [];
             $required = [];
 
