@@ -106,13 +106,39 @@ class VisitSlotsTest extends TestCase
         $attached = (new VisitSlots)->attachToEvents((string) $json, fn (): string => $this->tickets(), $now, '2026-12-05');
         $reply = (new VisitSlots)->reply($attached, '2026-12-05', 'https://www.miranteedileusaloz.com.br');
 
-        $this->assertStringContainsString('Hoje, 05/12/2026 — Visitação - INGRESSO GRATUITO', (string) $reply);
-        $this->assertStringContainsString('18:30 — 35 vagas', (string) $reply);
-        $this->assertStringContainsString("Esgotados:\n- 17:00", (string) $reply);
-        $this->assertStringContainsString("Ainda não liberados:\n- 17:30", (string) $reply);
-        $this->assertStringContainsString('A entrada é gratuita.', (string) $reply);
+        $this->assertStringStartsWith('Boa notícia: ainda há vagas para hoje (05/12)!', (string) $reply);
+        $this->assertStringContainsString('- 18:30 — 35 vagas', (string) $reply);
+        $this->assertStringContainsString('Já esgotados: 17:00.', (string) $reply);
+        $this->assertStringContainsString('O horário das 17:30 ainda não foi liberado para reserva.', (string) $reply);
+        $this->assertStringContainsString('Garanta o seu horário: https://www.miranteedileusaloz.com.br', (string) $reply);
         $this->assertStringNotContainsString('15:00', (string) $reply);
         $this->assertStringNotContainsString('16:00', (string) $reply);
+    }
+
+    public function test_a_fully_booked_day_gets_a_plain_answer_instead_of_a_list(): void
+    {
+        $json = json_encode([
+            'horarios' => [
+                ['horario' => '15:00', 'situacao' => 'esgotado'],
+                ['horario' => '15:30', 'situacao' => 'esgotado'],
+                ['horario' => '17:30', 'situacao' => 'nao_liberado'],
+                ['horario' => '18:00', 'situacao' => 'esgotado'],
+            ],
+        ]);
+        $data = json_decode((string) $json, true);
+        $data['data'] = [[
+            'id' => 117,
+            'data_inicio' => '2026-12-06',
+            'horarios' => $data['horarios'],
+        ]];
+
+        $reply = (string) (new VisitSlots)->reply((string) json_encode($data), '2026-12-06', 'https://www.miranteedileusaloz.com.br');
+
+        $this->assertStringStartsWith('Poxa, não há mais vagas para hoje (06/12)', $reply);
+        $this->assertStringContainsString('o horário das 17:30 ainda não foi liberado para reserva', $reply);
+        $this->assertStringContainsString('Que tal escolher outro dia?', $reply);
+        $this->assertStringNotContainsString('15:00', $reply);
+        $this->assertStringNotContainsString('Garanta o seu horário', $reply);
     }
 
     private function tickets(): string

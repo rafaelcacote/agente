@@ -388,10 +388,10 @@ class SiteCatalogTest extends TestCase
         $this->assertStringNotContainsString('15:00', (string) $toolBody);
         $this->assertStringNotContainsString('16:00', (string) $toolBody);
         $this->assertStringNotContainsString('Fetec', (string) $toolBody);
-        $this->assertStringContainsString('Hoje, 05/12/2026', (string) $reply);
-        $this->assertStringContainsString('18:30 — 35 vagas', (string) $reply);
-        $this->assertStringContainsString("Esgotados:\n- 17:00", (string) $reply);
-        $this->assertStringContainsString("Ainda não liberados:\n- 17:30", (string) $reply);
+        $this->assertStringContainsString('ainda há vagas para hoje (05/12)', (string) $reply);
+        $this->assertStringContainsString('- 18:30 — 35 vagas', (string) $reply);
+        $this->assertStringContainsString('Já esgotados: 17:00.', (string) $reply);
+        $this->assertStringContainsString('O horário das 17:30 ainda não foi liberado', (string) $reply);
         $this->assertStringNotContainsString('Não há compromissos', (string) $reply);
         $this->assertStringNotContainsString('15:00', (string) $reply);
         Http::assertSent(fn ($request) => $request->url() === $this->site.'/api/events/116/tickets');
@@ -465,9 +465,9 @@ class SiteCatalogTest extends TestCase
             Carbon::setTestNow();
         }
 
-        $this->assertStringContainsString('Hoje, 06/12/2026', (string) $reply);
-        $this->assertStringContainsString("Esgotados:\n- 15:00", (string) $reply);
-        $this->assertStringContainsString("Ainda não liberados:\n- 17:30", (string) $reply);
+        $this->assertStringStartsWith('Poxa, não há mais vagas para hoje (06/12)', (string) $reply);
+        $this->assertStringContainsString('o horário das 17:30 ainda não foi liberado', (string) $reply);
+        $this->assertStringContainsString('Que tal escolher outro dia?', (string) $reply);
         $this->assertStringNotContainsString('Não há compromissos', (string) $reply);
         $this->assertStringNotContainsString('04/12/2026', (string) $reply);
         $this->assertStringNotContainsString('05/12/2026', (string) $reply);
