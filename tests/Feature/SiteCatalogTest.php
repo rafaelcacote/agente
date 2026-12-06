@@ -18,6 +18,8 @@ class SiteCatalogTest extends TestCase
     public function test_the_agent_consults_the_event_list_before_answering(): void
     {
         config(['openai.api_key' => 'test-key']);
+        Carbon::setTestNow(Carbon::parse('2026-07-20 10:00:00', 'America/Manaus'));
+        $this->beforeApplicationDestroyed(fn () => Carbon::setTestNow());
         $this->tenant(true);
 
         Http::fake(function ($request) {
