@@ -24,14 +24,14 @@ class SiteCatalogTest extends TestCase
         Http::fake([
             '*/chat/completions' => function ($request) {
                 $names = collect($request->data()['tools'] ?? [])->pluck('function.name')->all();
-                $this->assertSame(['consultar_horarios', 'detalhe_evento', 'listar_noticias'], $names);
+                $this->assertSame(['consultar_eventos_e_horarios', 'listar_noticias'], $names);
                 $this->assertArrayNotHasKey('tool_choice', $request->data());
 
-                $periods = collect($request->data()['tools'])->firstWhere('function.name', 'consultar_horarios')['function']['parameters']['properties']['periodo']['enum'];
+                $periods = collect($request->data()['tools'])->firstWhere('function.name', 'consultar_eventos_e_horarios')['function']['parameters']['properties']['periodo']['enum'];
                 $this->assertSame(['hoje', 'amanha', 'proximos_dias', 'data', 'a_partir_de_hoje'], $periods);
 
                 $system = (string) ($request->data()['messages'][0]['content'] ?? '');
-                $this->assertStringContainsString('chame consultar_horarios antes de responder', $system);
+                $this->assertStringContainsString('chame consultar_eventos_e_horarios antes de responder', $system);
 
                 return $this->openAI(['role' => 'assistant', 'content' => 'Olá!']);
             },
@@ -244,6 +244,114 @@ class SiteCatalogTest extends TestCase
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/tickets'));
     }
 
+    public function test_several_days_come_as_one_line_each(): void
+    {
+        $this->at('2026-12-07 15:53:00');
+        $chatCalls = 0;
+        $full = [
+            $this->sector('15:00', null, 35),
+            $this->sector('15:30', null, 35),
+            $this->sector('16:00', null, 35),
+            $this->sector('20:30', null, 35),
+            $this->sector('17:30', null, 0),
+        ];
+
+        $this->fakeSite(
+            ['periodo' => 'proximos_dias'],
+            [
+                $this->event(118, '2026-12-09', 'Quarta'),
+                $this->event(119, '2026-12-10', 'Quinta'),
+                $this->event(120, '2026-12-11', 'Sexta'),
+            ],
+            [118 => $full, 119 => $full, 120 => [$this->sector('15:00', 'Setor esgotado', 0)]],
+            $chatCalls,
+            function (array $payload): void {
+                $tool = collect($payload['tools'])->firstWhere('function.name', 'consultar_eventos_e_horarios');
+                $this->assertStringContainsString('sábado 2026-12-12', $tool['function']['description']);
+                $this->assertStringContainsString('segunda 2026-12-07 (hoje)', $tool['function']['description']);
+            },
+        );
+
+        $reply = $this->ask('quais os proximos eventos?');
+
+        $this->assertSame(
+            "Estas são as próximas datas de visitação: 🗓️\n"
+            ."- Quarta (09/12): vaga em 4 horários, das 15:00 às 20:30\n"
+            ."- Quinta (10/12): vaga em 4 horários, das 15:00 às 20:30\n"
+            ."- Sexta (11/12): esgotado\n\n"
+            ."Quer ver todos os horários de algum desses dias?\n\n"
+            .'A entrada é gratuita. Garanta o seu horário: '.$this->site,
+            $reply,
+        );
+    }
+
+    public function test_a_day_without_visitation_points_to_the_days_that_have_it(): void
+    {
+        $this->at('2026-12-07 15:53:00');
+        $chatCalls = 0;
+
+        $this->fakeSite(
+            ['periodo' => 'data', 'data' => '2026-12-12'],
+            [
+                $this->event(118, '2026-12-09', 'Quarta'),
+                $this->event(119, '2026-12-10', 'Quinta'),
+            ],
+            [],
+            $chatCalls,
+        );
+
+        $this->assertSame(
+            "Não há visitação aberta para sábado, 12/12. 😕\n\n"
+            .'Há visitação prevista para quarta (09/12) e quinta (10/12). Quer ver os horários de algum desses dias?',
+            $this->ask('e no sábado?'),
+        );
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/tickets'));
+    }
+
+    public function test_a_refusal_without_consulting_is_retried_with_the_consultation(): void
+    {
+        $this->at('2026-12-07 15:53:00');
+        $choices = [];
+
+        Http::fake(function ($request) use (&$choices) {
+            if (str_contains($request->url(), 'chat/completions')) {
+                $choices[] = $request->data()['tool_choice'] ?? null;
+
+                if (count($choices) === 1) {
+                    return $this->openAI([
+                        'role' => 'assistant',
+                        'content' => 'Não tenho informações sobre eventos no Mirante no momento.',
+                    ]);
+                }
+
+                return $this->openAI([
+                    'role' => 'assistant',
+                    'content' => null,
+                    'tool_calls' => [[
+                        'id' => 'call_horarios',
+                        'type' => 'function',
+                        'function' => ['name' => 'consultar_eventos_e_horarios', 'arguments' => '{"periodo":"proximos_dias"}'],
+                    ]],
+                ]);
+            }
+
+            if ($request->url() === $this->site.'/api/events') {
+                return Http::response(['success' => true, 'data' => [$this->event(118, '2026-12-09', 'Quarta')]]);
+            }
+
+            if ($request->url() === $this->site.'/api/events/118/tickets') {
+                return Http::response(['success' => true, 'data' => [$this->sector('18:30', null, 35)]]);
+            }
+
+            return Http::response('inesperado', 500);
+        });
+
+        $reply = $this->ask('quais proximos eventos?');
+
+        $this->assertSame([null, ['type' => 'function', 'function' => ['name' => 'consultar_eventos_e_horarios']]], $choices);
+        $this->assertStringStartsWith('Boa notícia: ainda há vagas para quarta-feira, 09/12!', $reply);
+    }
+
     public function test_the_site_failing_gives_a_clear_answer(): void
     {
         $this->at('2026-12-06 10:40:00');
@@ -314,7 +422,7 @@ class SiteCatalogTest extends TestCase
                     'tool_calls' => [[
                         'id' => 'call_horarios',
                         'type' => 'function',
-                        'function' => ['name' => 'consultar_horarios', 'arguments' => (string) json_encode($arguments)],
+                        'function' => ['name' => 'consultar_eventos_e_horarios', 'arguments' => (string) json_encode($arguments)],
                     ]],
                 ]);
             }
