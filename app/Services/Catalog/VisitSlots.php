@@ -12,6 +12,9 @@ final class VisitSlots
 {
     private const PERMANENCIA_MINUTOS = 20;
 
+    /** @var array<int, string> */
+    private array $upcomingDays = [];
+
     public const COMO = 'Liste somente os itens de horarios. Cada um tem horario e situacao: disponivel (há vaga; informe vagas), em_andamento (o turno começou e ainda há vaga; informe vagas e minutos_restantes), esgotado (sem vaga) ou nao_liberado (ainda não abriu para reserva). Comece pelos que têm vaga. Se houver, diga em seguida quais estão esgotados e quais não foram liberados. Não cite horário ausente dessa lista, nem os que já encerraram. Não descreva a visitação como um intervalo único e não use totais do dia como vagas de um turno. Não fale de preço. Se horarios vier vazio, diga que não há turno com vaga nesse período.';
 
     /**
@@ -192,6 +195,19 @@ final class VisitSlots
             return $this->unavailable($site);
         }
 
+        $this->upcomingDays = [];
+
+        foreach ($data['data'] as $event) {
+            $day = is_array($event) ? $this->eventDay($event) : null;
+
+            if ($day !== null && $day >= $today) {
+                $this->upcomingDays[$day] = $day;
+            }
+        }
+
+        ksort($this->upcomingDays);
+        $this->upcomingDays = array_values($this->upcomingDays);
+
         $data['data'] = array_values(array_filter($data['data'], function (mixed $event) use ($period, $date, $today, $tomorrow): bool {
             if (! is_array($event)) {
                 return false;
@@ -239,9 +255,8 @@ final class VisitSlots
         };
 
         $site = is_string($site) ? rtrim($site, '/') : '';
-        $next = $period === 'a_partir_de_hoje'
-            ? 'Os ingressos são liberados toda semana. Vale conferir de novo em breve'.($site === '' ? '!' : ": {$site}")
-            : 'Quer que eu veja os próximos dias?';
+        $others = $period === 'a_partir_de_hoje' ? null : $this->otherDatesNote(array_filter([$today, $date]), $today);
+        $next = $others ?? 'Os ingressos são liberados toda semana. Vale conferir de novo em breve'.($site === '' ? '!' : ": {$site}");
 
         return $first."\n\n".$next;
     }
@@ -291,34 +306,147 @@ final class VisitSlots
             $events = [['horarios' => $data['horarios'], 'horarios_encerrados_omitidos' => $data['horarios_encerrados_omitidos'] ?? 0]];
         }
 
-        $blocks = [];
-        $anyOpen = false;
+        $events = array_values(array_filter($events, fn (array $event): bool => ! $this->failed($event)));
 
-        foreach ($events as $event) {
-            $horarios = is_array($event['horarios'] ?? null) ? $event['horarios'] : [];
-            $aviso = $event['horarios_aviso'] ?? null;
+        return $events === [] ? null : $this->renderDays($events, $today, $site);
+    }
 
-            if ($horarios === [] && is_string($aviso) && str_contains($aviso, 'Não foi possível')) {
-                continue;
+    /** @param  array<int, array<string, mixed>>  $events */
+    private function renderDays(array $events, ?string $today, ?string $site): string
+    {
+        if (count($events) === 1) {
+            $event = $events[0];
+
+            if ($this->failed($event)) {
+                return 'Não consegui consultar os horários de '.$this->when($this->eventDay($event), $today).' agora.';
             }
 
             $block = $this->gradeText(
                 $this->eventDay($event),
-                $horarios,
+                is_array($event['horarios'] ?? null) ? $event['horarios'] : [],
                 (int) ($event['horarios_encerrados_omitidos'] ?? 0),
                 $today,
             );
-            $blocks[] = $block['text'];
-            $anyOpen = $anyOpen || $block['open'];
+
+            return $block['text']."\n\n".$this->closing($block['open'], $site);
         }
 
-        if ($blocks === []) {
+        $lines = ['Estas são as próximas datas de visitação: 🗓️'];
+        $anyOpen = false;
+
+        foreach ($events as $event) {
+            $summary = $this->daySummary($event, $today);
+
+            if ($summary === null) {
+                continue;
+            }
+
+            $lines[] = $summary['text'];
+            $anyOpen = $anyOpen || $summary['open'];
+        }
+
+        $text = implode("\n", $lines);
+
+        if ($anyOpen) {
+            $text .= "\n\nQuer ver todos os horários de algum desses dias?";
+        }
+
+        return $text."\n\n".$this->closing($anyOpen, $site);
+    }
+
+    /**
+     * @param  array<string, mixed>  $event
+     * @return array{text: string, open: bool}|null
+     */
+    private function daySummary(array $event, ?string $today): ?array
+    {
+        $label = '- '.ucfirst($this->shortWhen($this->eventDay($event), $today)).': ';
+
+        if ($this->failed($event)) {
+            return ['text' => $label.'não consegui consultar agora', 'open' => false];
+        }
+
+        $open = [];
+        $soldOut = 0;
+        $closed = 0;
+
+        foreach (is_array($event['horarios'] ?? null) ? $event['horarios'] : [] as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+
+            $status = (string) ($row['situacao'] ?? '');
+
+            if ($status === 'disponivel' || $status === 'em_andamento') {
+                $open[] = (string) ($row['horario'] ?? '');
+            } elseif ($status === 'esgotado') {
+                $soldOut++;
+            } elseif ($status === 'nao_liberado') {
+                $closed++;
+            }
+        }
+
+        if ($open !== []) {
+            $text = match (true) {
+                count($open) === 1 => 'vaga só às '.$open[0],
+                count($open) <= 3 => 'vaga às '.$this->joinTimes($open),
+                default => 'vaga em '.count($open).' horários, das '.$open[0].' às '.$open[count($open) - 1],
+            };
+
+            return ['text' => $label.$text, 'open' => true];
+        }
+
+        if ($soldOut > 0) {
+            return ['text' => $label.'esgotado', 'open' => false];
+        }
+
+        if ($closed > 0) {
+            return ['text' => $label.'ainda não liberado para reserva', 'open' => false];
+        }
+
+        return null;
+    }
+
+    /** @param  array<string, mixed>  $event */
+    private function failed(array $event): bool
+    {
+        $aviso = $event['horarios_aviso'] ?? null;
+
+        return ($event['horarios'] ?? []) === [] && is_string($aviso) && str_contains($aviso, 'Não foi possível');
+    }
+
+    /** @param  array<int, string>  $exclude */
+    private function otherDatesNote(array $exclude, string $today): ?string
+    {
+        $days = array_values(array_filter($this->upcomingDays, fn (string $day): bool => ! in_array($day, $exclude, true)));
+
+        if ($days === []) {
             return null;
         }
 
-        $blocks[] = $this->closing($anyOpen, $site);
+        $labels = array_map(fn (string $day): string => $this->shortWhen($day, $today), array_slice($days, 0, 5));
 
-        return implode("\n\n", $blocks);
+        return count($labels) === 1
+            ? 'Há visitação prevista para '.$labels[0].'. Quer ver os horários?'
+            : 'Há visitação prevista para '.$this->joinTimes($labels).'. Quer ver os horários de algum desses dias?';
+    }
+
+    private function shortWhen(?string $day, ?string $today): string
+    {
+        if ($day === null) {
+            return 'esta data';
+        }
+
+        $short = substr(SameDayRecords::label($day), 0, 5);
+
+        if ($day === $today) {
+            return "hoje ({$short})";
+        }
+
+        $weekdays = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+        $timestamp = strtotime($day.' 12:00:00');
+
+        return $timestamp === false ? $short : $weekdays[(int) date('w', $timestamp)]." ({$short})";
     }
 
     /** @param  array<int, array<string, mixed>>  $events */
@@ -348,28 +476,8 @@ final class VisitSlots
             $wanted[] = $event;
         }
 
-        $blocks = [];
-        $anyOpen = false;
-
-        foreach ($wanted as $event) {
-            $horarios = is_array($event['horarios'] ?? null) ? $event['horarios'] : [];
-            $aviso = $event['horarios_aviso'] ?? null;
-
-            if ($horarios === [] && is_string($aviso) && str_contains($aviso, 'Não foi possível')) {
-                $blocks[] = 'Não consegui consultar os horários de '.$this->when($this->eventDay($event), $today).' agora.';
-
-                continue;
-            }
-
-            $block = $this->gradeText($this->eventDay($event), $horarios, (int) ($event['horarios_encerrados_omitidos'] ?? 0), $today);
-            $blocks[] = $block['text'];
-            $anyOpen = $anyOpen || $block['open'];
-        }
-
-        if ($blocks !== []) {
-            $blocks[] = $this->closing($anyOpen, $site);
-
-            return implode("\n\n", $blocks);
+        if ($wanted !== []) {
+            return $this->renderDays($wanted, $today, $site);
         }
 
         $lines = [$period === self::PERIODO_AMANHA
@@ -382,10 +490,16 @@ final class VisitSlots
             $lines[] = $todayNote;
         }
 
-        $site = is_string($site) ? rtrim($site, '/') : '';
-        $lines[] = $site === ''
-            ? 'As novas datas são liberadas toda semana, então vale conferir de novo em breve.'
-            : "As novas datas são liberadas toda semana, então vale conferir de novo em breve: {$site}";
+        $others = $this->otherDatesNote([$today, $tomorrow], $today);
+
+        if ($others !== null) {
+            $lines[] = $others;
+        } else {
+            $site = is_string($site) ? rtrim($site, '/') : '';
+            $lines[] = $site === ''
+                ? 'As novas datas são liberadas toda semana, então vale conferir de novo em breve.'
+                : "As novas datas são liberadas toda semana, então vale conferir de novo em breve: {$site}";
+        }
 
         return implode("\n\n", $lines);
     }

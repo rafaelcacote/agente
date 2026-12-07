@@ -10,11 +10,13 @@ use Illuminate\Support\Carbon;
  */
 final class VisitSchedule
 {
-    public const TOOL = 'consultar_horarios';
+    public const TOOL = 'consultar_eventos_e_horarios';
 
     private const EVENTS = 'listar_eventos';
 
     private const TICKETS = 'ingressos_evento';
+
+    private const DETAIL = 'detalhe_evento';
 
     public function __construct(private TenantCatalogRunner $runner) {}
 
@@ -26,7 +28,25 @@ final class VisitSchedule
     /** @return array<int, string> */
     public static function replacedTools(): array
     {
-        return [self::EVENTS, self::TICKETS];
+        return [self::EVENTS, self::TICKETS, self::DETAIL];
+    }
+
+    public static function calendar(string $today): string
+    {
+        $weekdays = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+        $days = [];
+
+        for ($offset = 0; $offset < 14; $offset++) {
+            $timestamp = (int) strtotime($today.' 12:00:00 +'.$offset.' day');
+            $suffix = match ($offset) {
+                0 => ' (hoje)',
+                1 => ' (amanhã)',
+                default => '',
+            };
+            $days[] = $weekdays[(int) date('w', $timestamp)].' '.date('Y-m-d', $timestamp).$suffix;
+        }
+
+        return implode(', ', $days);
     }
 
     /** @return array<string, mixed> */
@@ -36,9 +56,11 @@ final class VisitSchedule
             'type' => 'function',
             'function' => [
                 'name' => self::TOOL,
-                'description' => 'Consulta no site as datas de visitação, os turnos e as vagas de cada turno. '
-                    .'Use sempre que a pessoa quiser saber se há vaga, quais horários ou dias estão abertos, se está esgotado, ou quais eventos e visitações estão previstos. '
-                    .'Não use para valor do ingresso, regras, crianças, animais, chuva, atraso, login, grupos ou contatos: essas respostas estão no prompt.',
+                'description' => 'Única fonte de eventos, datas de visitação, horários e vagas do site. '
+                    .'Os eventos deste site são as visitações. Chame sempre que a pessoa perguntar sobre eventos, próximos eventos, datas, horários, vagas, se está esgotado ou se dá para ir em algum dia. '
+                    .'Nunca diga que não tem acesso a eventos ou horários sem chamar esta consulta. '
+                    .'Não use para valor do ingresso, regras, crianças, animais, chuva, atraso, login, grupos ou contatos: essas respostas estão no prompt. '
+                    .'Calendário: '.self::calendar($today).'.',
                 'parameters' => [
                     'type' => 'object',
                     'properties' => [
@@ -46,14 +68,15 @@ final class VisitSchedule
                             'type' => 'string',
                             'enum' => ['hoje', 'amanha', 'proximos_dias', 'data', 'a_partir_de_hoje'],
                             'description' => 'hoje: só hoje. amanha: só amanhã. '
-                                .'proximos_dias: só datas depois de hoje ("próximos", "depois de hoje", "sem ser hoje", "semana que vem"). '
-                                .'data: um dia específico, como "sábado" ou "dia 12"; informe data. '
-                                .'a_partir_de_hoje: hoje e os dias seguintes, quando a pessoa não disser quando. '
-                                .'Em perguntas curtas de continuação ("e amanhã?", "e no sábado?"), use o período dessa nova pergunta.',
+                                .'proximos_dias: datas depois de hoje ("próximos eventos", "depois de hoje", "sem ser hoje", "semana que vem"). '
+                                .'data: um dia da semana ou do mês ("sábado", "quarta", "dia 12"); informe data. '
+                                .'a_partir_de_hoje: quando a pessoa não disser quando ("quais eventos temos?", "tem vaga?"). '
+                                .'Em continuações curtas ("e amanhã?", "e no sábado?"), use o período da nova pergunta.',
                         ],
                         'data' => [
                             'type' => 'string',
-                            'description' => 'AAAA-MM-DD. Obrigatória quando periodo for data. Hoje é '.$today.'.',
+                            'description' => 'AAAA-MM-DD, obrigatória quando periodo for data. Pegue no calendário: "sábado" é o próximo sábado da lista. '
+                                .'Calendário: '.self::calendar($today).'.',
                         ],
                     ],
                     'required' => ['periodo'],
@@ -65,7 +88,8 @@ final class VisitSchedule
 
     public static function instructions(): string
     {
-        return 'Para vagas, horários, datas e eventos previstos, chame '.self::TOOL.' antes de responder. '
+        return 'Para eventos, vagas, horários e datas, chame '.self::TOOL.' antes de responder. Ela consulta o site na hora. '
+            .'Nunca diga que não tem informação sobre eventos ou horários sem chamar essa consulta. '
             .'Nunca responda vagas ou turnos com o horário de funcionamento do prompt. '
             .'Para valor, regras, crianças, animais, chuva, login, grupos e contatos, responda pelo prompt sem chamar '.self::TOOL.'.';
     }

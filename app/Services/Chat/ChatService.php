@@ -260,6 +260,13 @@ class ChatService
             $completionTokens += $response['completion_tokens'];
             $totalTokens += $response['total_tokens'];
 
+            if ($round === 0 && $schedule !== null && $response['tool_calls'] === [] && $this->refusedLiveData((string) $response['content'])) {
+                $response = $this->openAI->chat($messages, $systemPrompt, $tools, ['type' => 'function', 'function' => ['name' => VisitSchedule::TOOL]]);
+                $promptTokens += $response['prompt_tokens'];
+                $completionTokens += $response['completion_tokens'];
+                $totalTokens += $response['total_tokens'];
+            }
+
             if ($response['tool_calls'] === [] || $baseUrl === null || $round === 3) {
                 break;
             }
@@ -339,6 +346,14 @@ class ChatService
             .'Não apresente registro de outra data como se fosse hoje. '
             .'Se uma resposta anterior fez isso, descarte essa lista e use somente a consulta atual. '
             ."Se a ferramenta tiver filtro de data, envie {$today}.";
+    }
+
+    private function refusedLiveData(string $reply): bool
+    {
+        $reply = mb_strtolower($reply);
+
+        return preg_match('/n[aã]o (tenho|possuo|consegui|consigo|disponho)[^.?!]{0,60}(informa|acesso|consultar|verificar|dados)/u', $reply) === 1
+            && preg_match('/evento|hor[aá]rio|vaga|data|visita/u', $reply) === 1;
     }
 
     /** @param  array<int, array<string, mixed>>  $messages */
