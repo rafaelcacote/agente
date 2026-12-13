@@ -228,7 +228,8 @@ class ChatService
         $sawToday = false;
         $sawOtherDay = false;
         $sawEmpty = false;
-        $scheduleAnswer = null;
+        $scheduleFallback = null;
+        $lastUserMessage = $this->lastUserText($messages);
 
         if ($baseUrl !== null && $apis !== []) {
             $runner = new TenantCatalogRunner($baseUrl, $apis, $tenant?->catalogToken(), $today);
@@ -243,7 +244,7 @@ class ChatService
             }
         }
 
-        $systemPrompt = trim((string) $conversation->system_prompt."\n\n".$this->todayClause($today, $now->format('H:i')));
+        $systemPrompt = trim((string) $conversation->system_prompt."\n\n".$this->todayClause($today, $now->format('H:i'), $schedule === null));
 
         if ($tools !== []) {
             $systemPrompt = trim($systemPrompt."\n\n".$instructions);
@@ -255,7 +256,23 @@ class ChatService
 
         for ($round = 0; $round < 4; $round++) {
             $choice = $round === 0 && $tools !== [] && $schedule === null && $this->asksForLiveData($messages) ? 'required' : null;
-            $response = $this->openAI->chat($messages, $systemPrompt, $round < 3 ? $tools : [], $choice);
+
+            try {
+                $response = $this->openAI->chat($messages, $systemPrompt, $round < 3 ? $tools : [], $choice);
+            } catch (RuntimeException $e) {
+                // Com os horários já consultados, o texto pronto é melhor do que um erro.
+                if ($scheduleFallback === null || $response === null) {
+                    throw $e;
+                }
+
+                Log::warning('[Chat] Modelo não redigiu a resposta de horários; usando o texto pronto', [
+                    'conversation_uuid' => $conversation->uuid,
+                    'error' => $e->getMessage(),
+                ]);
+
+                break;
+            }
+
             $promptTokens += $response['prompt_tokens'];
             $completionTokens += $response['completion_tokens'];
             $totalTokens += $response['total_tokens'];
@@ -272,7 +289,6 @@ class ChatService
             }
 
             $messages[] = $response['assistant_message'];
-            $onlySchedule = true;
 
             foreach ($response['tool_calls'] as $call) {
                 if (! is_array($call)) {
@@ -280,17 +296,19 @@ class ChatService
                 }
 
                 if ($schedule !== null && ($call['function']['name'] ?? '') === VisitSchedule::TOOL) {
-                    $scheduleAnswer = $schedule->run($call, $now, $today, $baseUrl);
+                    // O modelo recebe os turnos já calculados e escreve a resposta;
+                    // o texto pronto só é usado se ele não devolver nada.
+                    $result = $schedule->run($call, $now, $today, $baseUrl, $lastUserMessage);
+                    $scheduleFallback = $result['texto'];
                     $messages[] = [
                         'role' => 'tool',
                         'tool_call_id' => (string) ($call['id'] ?? ''),
-                        'content' => (string) json_encode(['resposta_pronta' => $scheduleAnswer], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                        'content' => (string) json_encode($result['dados'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                     ];
 
                     continue;
                 }
 
-                $onlySchedule = false;
                 $content = $runner !== null ? $runner->run($call) : '{"erro":"Consulta não disponível."}';
 
                 if ($askedToday && $records->hasDates($content)) {
@@ -312,20 +330,19 @@ class ChatService
                 ];
             }
 
-            if ($scheduleAnswer !== null && $onlySchedule) {
-                break;
-            }
         }
 
-        if ($scheduleAnswer !== null) {
-            $response['content'] = $scheduleAnswer;
-        } else {
-            $response['content'] = $response['content'] ?: 'Não consegui consultar os dados do site agora.';
+        $content = trim((string) $response['content']);
 
-            if ($askedToday && ! $sawToday && ($sawOtherDay || $sawEmpty)) {
-                $response['content'] = 'Não há compromissos para hoje, '.SameDayRecords::label($today).'.';
-            }
+        if ($content === '' && $scheduleFallback !== null) {
+            $content = $scheduleFallback;
+        } elseif ($content === '') {
+            $content = 'Não consegui consultar os dados do site agora.';
+        } elseif ($scheduleFallback === null && $askedToday && ! $sawToday && ($sawOtherDay || $sawEmpty)) {
+            $content = 'Não há compromissos para hoje, '.SameDayRecords::label($today).'.';
         }
+
+        $response['content'] = $content;
 
         $response['prompt_tokens'] = $promptTokens;
         $response['completion_tokens'] = $completionTokens;
@@ -334,13 +351,19 @@ class ChatService
         return $response;
     }
 
-    private function todayClause(string $today, string $clock): string
+    private function todayClause(string $today, string $clock, bool $withAgenda = true): string
     {
         $label = SameDayRecords::label($today);
         $weekdays = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
         $weekday = $weekdays[(int) date('w', (int) strtotime($today.' 12:00:00'))];
 
-        return "A data de hoje é {$weekday}, {$label} ({$today}). Agora são {$clock}. Use esta data quando a pessoa disser hoje. "
+        $clause = "A data de hoje é {$weekday}, {$label} ({$today}). Agora são {$clock}. Use esta data quando a pessoa disser hoje.";
+
+        if (! $withAgenda) {
+            return $clause;
+        }
+
+        return $clause.' '
             ."Se ela pedir compromissos, agenda ou vistorias de hoje, chame a ferramenta e considere somente registros de {$today}. "
             .'Se a consulta não trouxer registro nessa data, diga que não há compromisso para hoje. '
             .'Não apresente registro de outra data como se fosse hoje. '
