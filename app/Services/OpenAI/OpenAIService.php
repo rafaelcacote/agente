@@ -31,7 +31,9 @@ class OpenAIService
 
     private int $maxTokens;
 
-    private float $temperature;
+    private ?float $temperature;
+
+    private ?string $reasoningEffort;
 
     public function __construct()
     {
@@ -40,7 +42,10 @@ class OpenAIService
         $this->model = (string) config('openai.model');
         $this->timeout = (int) config('openai.timeout');
         $this->maxTokens = (int) config('openai.max_tokens');
-        $this->temperature = (float) config('openai.temperature');
+        $temperature = config('openai.temperature');
+        $this->temperature = is_numeric($temperature) ? (float) $temperature : null;
+        $effort = trim((string) config('openai.reasoning_effort'));
+        $this->reasoningEffort = $effort === '' ? null : $effort;
     }
 
     /**
@@ -115,9 +120,18 @@ class OpenAIService
         $payload = [
             'model' => $this->model,
             'messages' => $fullMessages,
-            'max_tokens' => $this->maxTokens,
-            'temperature' => $this->temperature,
+            // max_completion_tokens substitui max_tokens, que os modelos novos recusam.
+            'max_completion_tokens' => $this->maxTokens,
         ];
+
+        // Alguns modelos só aceitam a temperatura padrão: sem valor no env, ela não é enviada.
+        if ($this->temperature !== null) {
+            $payload['temperature'] = $this->temperature;
+        }
+
+        if ($this->reasoningEffort !== null) {
+            $payload['reasoning_effort'] = $this->reasoningEffort;
+        }
 
         if ($tools !== []) {
             $payload['tools'] = $tools;
@@ -172,8 +186,9 @@ class OpenAIService
         Log::info('[OpenAI] Enviando requisição', [
             'model' => $payload['model'],
             'message_count' => count($payload['messages']),
-            'max_tokens' => $payload['max_tokens'],
-            'temperature' => $payload['temperature'],
+            'max_completion_tokens' => $payload['max_completion_tokens'],
+            'temperature' => $payload['temperature'] ?? null,
+            'reasoning_effort' => $payload['reasoning_effort'] ?? null,
         ]);
     }
 

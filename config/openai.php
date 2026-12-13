@@ -15,8 +15,9 @@ return [
     |--------------------------------------------------------------------------
     | Modelo padrão
     |--------------------------------------------------------------------------
-    | Modelo utilizado nas chamadas à Responses API. Pode ser sobrescrito
-    | por conversa futuramente (ex: gpt-4o, gpt-4o-mini, gpt-4-turbo).
+    | Modelo utilizado nas chamadas ao Chat Completions (ex.: gpt-4o-mini,
+    | gpt-6.1-terra). Confira em OPENAI_TEMPERATURE e OPENAI_REASONING_EFFORT
+    | o que o modelo escolhido aceita.
     */
     'model' => env('OPENAI_MODEL', 'gpt-4o-mini'),
 
@@ -49,6 +50,7 @@ return [
     |--------------------------------------------------------------------------
     | Número máximo de tokens na resposta
     |--------------------------------------------------------------------------
+    | Enviado como max_completion_tokens.
     */
     'max_tokens' => (int) env('OPENAI_MAX_TOKENS', 1024),
 
@@ -58,8 +60,20 @@ return [
     |--------------------------------------------------------------------------
     | Valores menores tornam as respostas mais deterministas e objetivas.
     | Para atendimento empresarial, valores entre 0.3 e 0.7 são adequados.
+    | Deixe vazio (OPENAI_TEMPERATURE=) para não enviar: modelos como o
+    | gpt-6.1-terra só aceitam a temperatura padrão.
     */
-    'temperature' => (float) env('OPENAI_TEMPERATURE', 0.5),
+    'temperature' => is_numeric(env('OPENAI_TEMPERATURE', 0.5)) ? (float) env('OPENAI_TEMPERATURE', 0.5) : null,
+
+    /*
+    |--------------------------------------------------------------------------
+    | Esforço de raciocínio (reasoning_effort)
+    |--------------------------------------------------------------------------
+    | Só para modelos de raciocínio. Vazio: não é enviado. No gpt-6.1-terra,
+    | o Chat Completions só aceita ferramentas com reasoning_effort=none, e o
+    | agente usa ferramentas para consultar o site: use none.
+    */
+    'reasoning_effort' => env('OPENAI_REASONING_EFFORT'),
 
     /*
     |--------------------------------------------------------------------------
