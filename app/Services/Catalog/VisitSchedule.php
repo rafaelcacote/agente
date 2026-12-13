@@ -6,7 +6,7 @@ use Illuminate\Support\Carbon;
 
 /**
  * Consulta única de vagas para sites com lista de eventos e grade de ingressos.
- * O modelo escolhe o período; a resposta ao visitante é montada aqui, a partir da API.
+ * A consulta monta os turnos a partir da API; o modelo escreve a resposta com esses dados.
  */
 final class VisitSchedule
 {
@@ -59,7 +59,8 @@ final class VisitSchedule
                 'description' => 'Única fonte de eventos, datas de visitação, horários e vagas do site. '
                     .'Os eventos deste site são as visitações. Chame sempre que a pessoa perguntar sobre eventos, próximos eventos, datas, horários, vagas, se está esgotado ou se dá para ir em algum dia. '
                     .'Nunca diga que não tem acesso a eventos ou horários sem chamar esta consulta. '
-                    .'Não use para valor do ingresso, regras, crianças, animais, chuva, atraso, login, grupos ou contatos: essas respostas estão no prompt. '
+                    .'Não use para valor do ingresso, regras, crianças, animais, chuva, atraso, login, cadastro, cancelamento, troca de data ou de titular, grupos ou contatos: essas respostas estão no prompt. '
+                    .'Devolve os dados; a resposta ao visitante é você quem escreve, seguindo como_responder. '
                     .'Calendário: '.self::calendar($today).'.',
                 'parameters' => [
                     'type' => 'object',
@@ -94,21 +95,31 @@ final class VisitSchedule
             .'Para valor, regras, crianças, animais, chuva, login, grupos e contatos, responda pelo prompt sem chamar '.self::TOOL.'.';
     }
 
-    /** @param  array<string, mixed>  $call */
-    public function run(array $call, Carbon $now, string $today, ?string $site): string
+    /**
+     * Executa a consulta. Um dia citado na última mensagem da pessoa vale mais
+     * do que o período escolhido pelo modelo, que errava a conta de "domingo" ou "dia 12".
+     *
+     * @param  array<string, mixed>  $call
+     * @return array{dados: array<string, mixed>, texto: string}
+     */
+    public function run(array $call, Carbon $now, string $today, ?string $site, string $lastUserMessage = ''): array
     {
         $arguments = json_decode((string) ($call['function']['arguments'] ?? '{}'), true);
         $arguments = is_array($arguments) ? $arguments : [];
         $period = is_string($arguments['periodo'] ?? null) ? $arguments['periodo'] : 'a_partir_de_hoje';
         $date = is_string($arguments['data'] ?? null) ? trim($arguments['data']) : null;
+        $dates = $date !== null && preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) === 1 ? [$date] : [];
 
-        if ($date !== null && preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) !== 1) {
-            $date = null;
+        $requested = RequestedDays::resolve($lastUserMessage, $today);
+
+        if ($requested !== null) {
+            $period = $requested['periodo'];
+            $dates = $requested['datas'];
         }
 
         $events = $this->runner->run(['function' => ['name' => self::EVENTS, 'arguments' => '{}']]);
 
-        return (new VisitSlots)->answer(
+        return (new VisitSlots)->consult(
             $events,
             fn (int $id): string => $this->runner->run([
                 'function' => ['name' => self::TICKETS, 'arguments' => (string) json_encode(['id' => $id])],
@@ -116,7 +127,7 @@ final class VisitSchedule
             $now,
             $today,
             $period,
-            $date,
+            $dates,
             $site,
         );
     }

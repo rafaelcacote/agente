@@ -15,6 +15,9 @@ class SiteCatalogTest extends TestCase
 
     private string $site = 'https://www.miranteedileusaloz.com.br';
 
+    /** @var array<string, mixed> retorno da consulta de horários entregue ao modelo */
+    private array $toolData = [];
+
     public function test_the_model_sees_one_slot_consultation_instead_of_the_raw_event_apis(): void
     {
         config(['openai.api_key' => 'test-key']);
@@ -186,20 +189,91 @@ class SiteCatalogTest extends TestCase
                 $system = (string) ($payload['messages'][0]['content'] ?? '');
                 $this->assertStringContainsString('sábado, 05/12/2026', $system);
                 $this->assertStringContainsString('Agora são 17:10', $system);
+                $this->assertStringNotContainsString('vistorias', $system);
             },
         );
 
         $reply = $this->ask('quais os horarios tem disponiveis para hoje?');
 
-        $this->assertSame(1, $chatCalls);
+        $this->assertSame(2, $chatCalls);
+        $this->assertSame('Resposta escrita pelo modelo.', $reply);
+        $this->assertCount(1, $this->toolData['datas']);
+        $day = $this->toolData['datas'][0];
+        $this->assertSame('hoje (05/12)', $day['dia']);
+        $this->assertSame([['horario' => '18:30', 'vagas' => 35]], $day['turnos_com_vaga']);
+        $this->assertSame(['17:00'], $day['turnos_esgotados']);
+        $this->assertSame(['17:30'], $day['turnos_ainda_nao_liberados']);
+        $this->assertSame(2, $day['turnos_que_ja_encerraram_hoje']);
+        $this->assertSame($this->site, $this->toolData['link_reserva']);
+        $this->assertStringContainsString('Responda primeiro exatamente o que a pessoa perguntou', $this->toolData['como_responder']);
+        $this->assertStringNotContainsString('Fetec', (string) json_encode($this->toolData));
+        Http::assertNotSent(fn ($request) => $request->url() === $this->site.'/api/events/117/tickets');
+    }
+
+    public function test_sunday_is_resolved_on_the_server_even_when_the_model_picks_saturday(): void
+    {
+        $this->at('2026-12-11 21:42:00');
+        $chatCalls = 0;
+
+        $this->fakeSite(
+            ['periodo' => 'data', 'data' => '2026-12-12'],
+            [
+                $this->event(130, '2026-12-12', 'Sábado'),
+                $this->event(131, '2026-12-13', 'Domingo'),
+            ],
+            [
+                130 => [$this->sector('15:00', null, 35)],
+                131 => [$this->sector('16:00', null, 8), $this->sector('17:00', 'Setor esgotado', 0)],
+            ],
+            $chatCalls,
+        );
+
+        $this->ask('E domingo ?');
+
+        $this->assertSame(['domingo, 13/12'], array_column($this->toolData['datas'], 'dia'));
+        $this->assertSame([['horario' => '16:00', 'vagas' => 8]], $this->toolData['datas'][0]['turnos_com_vaga']);
+        $this->assertSame(['sábado (12/12)'], $this->toolData['outras_datas_com_visitacao']);
+        Http::assertNotSent(fn ($request) => $request->url() === $this->site.'/api/events/130/tickets');
+    }
+
+    public function test_a_question_about_cancelling_gets_the_model_text_and_not_the_slot_list(): void
+    {
+        $this->at('2026-12-11 21:45:00');
+        $chatCalls = 0;
+
+        $this->fakeSite(
+            ['periodo' => 'amanha'],
+            [$this->event(130, '2026-12-12', 'Sábado')],
+            [130 => [$this->sector('15:00', null, 35)]],
+            $chatCalls,
+            null,
+            'Para cancelar, fale com o suporte pelo WhatsApp (92) 98225-2000.',
+        );
+
+        $reply = $this->ask('Fiz um agendamento para amanhã e como faço para cancelar ?');
+
+        $this->assertSame('Para cancelar, fale com o suporte pelo WhatsApp (92) 98225-2000.', $reply);
+        $this->assertStringNotContainsString('Boa notícia', $reply);
+    }
+
+    public function test_the_ready_text_is_used_only_when_the_model_returns_nothing(): void
+    {
+        $this->at('2026-12-05 17:10:00');
+        $chatCalls = 0;
+
+        $this->fakeSite(
+            ['periodo' => 'hoje'],
+            [$this->event(116, '2026-12-05', 'Hoje')],
+            [116 => [$this->sector('17:30', null, 0), $this->sector('18:30', null, 35)]],
+            $chatCalls,
+            null,
+            '',
+        );
+
+        $reply = $this->ask('tem vaga hoje?');
+
         $this->assertStringStartsWith('Boa notícia: ainda há vagas para hoje (05/12)!', $reply);
         $this->assertStringContainsString('- 18:30 — 35 vagas', $reply);
-        $this->assertStringContainsString('Já esgotados: 17:00.', $reply);
-        $this->assertStringContainsString('O horário das 17:30 ainda não foi liberado', $reply);
-        $this->assertStringNotContainsString('15:00', $reply);
-        $this->assertStringNotContainsString('16:00', $reply);
-        $this->assertStringNotContainsString('Fetec', $reply);
-        Http::assertNotSent(fn ($request) => $request->url() === $this->site.'/api/events/117/tickets');
     }
 
     public function test_upcoming_days_leave_past_dates_and_today_out(): void
@@ -218,12 +292,12 @@ class SiteCatalogTest extends TestCase
             $chatCalls,
         );
 
-        $reply = $this->ask('sem ser hoje nos temos eventos?');
+        $this->ask('sem ser hoje nos temos eventos?');
 
-        $this->assertStringStartsWith('Por enquanto não há visitação prevista para os próximos dias.', $reply);
-        $this->assertStringContainsString('E hoje (06/12) as vagas já se esgotaram.', $reply);
-        $this->assertStringNotContainsString('04/12', $reply);
-        $this->assertStringNotContainsString('05/12', $reply);
+        $this->assertSame('próximos dias, sem contar hoje', $this->toolData['pedido']);
+        $this->assertSame([], $this->toolData['datas']);
+        $this->assertStringNotContainsString('04/12', (string) json_encode($this->toolData));
+        $this->assertStringNotContainsString('05/12', (string) json_encode($this->toolData));
         Http::assertNotSent(fn ($request) => $request->url() === $this->site.'/api/events/115/tickets');
         Http::assertNotSent(fn ($request) => $request->url() === $this->site.'/api/events/116/tickets');
     }
@@ -240,11 +314,14 @@ class SiteCatalogTest extends TestCase
             $chatCalls,
         );
 
-        $this->assertSame('O dia 04/12 já passou. Quer que eu veja os próximos dias?', $this->ask('e na sexta dia 4?'));
+        $this->ask('e na sexta dia 4?');
+
+        $this->assertSame(['sexta-feira, 04/12'], $this->toolData['datas_que_ja_passaram']);
+        $this->assertSame([], $this->toolData['datas']);
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/tickets'));
     }
 
-    public function test_several_days_come_as_one_line_each(): void
+    public function test_several_days_come_as_one_entry_each(): void
     {
         $this->at('2026-12-07 15:53:00');
         $chatCalls = 0;
@@ -272,17 +349,13 @@ class SiteCatalogTest extends TestCase
             },
         );
 
-        $reply = $this->ask('quais os proximos eventos?');
+        $this->ask('quais os proximos eventos?');
 
-        $this->assertSame(
-            "Estas são as próximas datas de visitação: 🗓️\n"
-            ."- Quarta (09/12): vaga em 4 horários, das 15:00 às 20:30\n"
-            ."- Quinta (10/12): vaga em 4 horários, das 15:00 às 20:30\n"
-            ."- Sexta (11/12): esgotado\n\n"
-            ."Quer ver todos os horários de algum desses dias?\n\n"
-            .'A entrada é gratuita. Garanta o seu horário: '.$this->site,
-            $reply,
-        );
+        $this->assertSame(['quarta-feira, 09/12', 'quinta-feira, 10/12', 'sexta-feira, 11/12'], array_column($this->toolData['datas'], 'dia'));
+        $this->assertSame(['15:00', '15:30', '16:00', '20:30'], array_column($this->toolData['datas'][0]['turnos_com_vaga'], 'horario'));
+        $this->assertSame(['17:30'], $this->toolData['datas'][0]['turnos_ainda_nao_liberados']);
+        $this->assertSame([], $this->toolData['datas'][2]['turnos_com_vaga']);
+        $this->assertSame(['15:00'], $this->toolData['datas'][2]['turnos_esgotados']);
     }
 
     public function test_a_day_without_visitation_points_to_the_days_that_have_it(): void
@@ -300,11 +373,10 @@ class SiteCatalogTest extends TestCase
             $chatCalls,
         );
 
-        $this->assertSame(
-            "Não há visitação aberta para sábado, 12/12. 😕\n\n"
-            .'Há visitação prevista para quarta (09/12) e quinta (10/12). Quer ver os horários de algum desses dias?',
-            $this->ask('e no sábado?'),
-        );
+        $this->ask('e no sábado?');
+
+        $this->assertSame(['sábado, 12/12'], $this->toolData['datas_pedidas_sem_visitacao']);
+        $this->assertSame(['quarta (09/12)', 'quinta (10/12)'], $this->toolData['outras_datas_com_visitacao']);
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/tickets'));
     }
 
@@ -324,15 +396,19 @@ class SiteCatalogTest extends TestCase
                     ]);
                 }
 
-                return $this->openAI([
-                    'role' => 'assistant',
-                    'content' => null,
-                    'tool_calls' => [[
-                        'id' => 'call_horarios',
-                        'type' => 'function',
-                        'function' => ['name' => 'consultar_eventos_e_horarios', 'arguments' => '{"periodo":"proximos_dias"}'],
-                    ]],
-                ]);
+                if (count($choices) === 2) {
+                    return $this->openAI([
+                        'role' => 'assistant',
+                        'content' => null,
+                        'tool_calls' => [[
+                            'id' => 'call_horarios',
+                            'type' => 'function',
+                            'function' => ['name' => 'consultar_eventos_e_horarios', 'arguments' => '{"periodo":"proximos_dias"}'],
+                        ]],
+                    ]);
+                }
+
+                return $this->openAI(['role' => 'assistant', 'content' => 'Na quarta (09/12) há vaga às 18h30.']);
             }
 
             if ($request->url() === $this->site.'/api/events') {
@@ -348,16 +424,28 @@ class SiteCatalogTest extends TestCase
 
         $reply = $this->ask('quais proximos eventos?');
 
-        $this->assertSame([null, ['type' => 'function', 'function' => ['name' => 'consultar_eventos_e_horarios']]], $choices);
-        $this->assertStringStartsWith('Boa notícia: ainda há vagas para quarta-feira, 09/12!', $reply);
+        $this->assertSame([null, ['type' => 'function', 'function' => ['name' => 'consultar_eventos_e_horarios']], null], $choices);
+        $this->assertSame('Na quarta (09/12) há vaga às 18h30.', $reply);
     }
 
-    public function test_the_site_failing_gives_a_clear_answer(): void
+    public function test_the_site_failing_reaches_the_model_as_an_error(): void
     {
         $this->at('2026-12-06 10:40:00');
         $chatCalls = 0;
 
         $this->fakeSite(['periodo' => 'hoje'], null, [], $chatCalls);
+
+        $this->assertSame('Resposta escrita pelo modelo.', $this->ask('tem vaga hoje?'));
+        $this->assertSame('Não foi possível consultar os horários agora.', $this->toolData['erro']);
+        $this->assertSame($this->site, $this->toolData['link_reserva']);
+    }
+
+    public function test_the_site_failing_with_a_silent_model_gives_a_clear_answer(): void
+    {
+        $this->at('2026-12-06 10:40:00');
+        $chatCalls = 0;
+
+        $this->fakeSite(['periodo' => 'hoje'], null, [], $chatCalls, null, '');
 
         $reply = $this->ask('tem vaga hoje?');
 
@@ -402,18 +490,28 @@ class SiteCatalogTest extends TestCase
     }
 
     /**
+     * Primeira chamada à OpenAI: o modelo pede a consulta de horários.
+     * Chamadas seguintes: o modelo escreve $finalText. O retorno da consulta fica em $this->toolData.
+     *
      * @param  array<string, string>  $arguments
      * @param  array<int, array<string, mixed>>|null  $events
      * @param  array<int, array<int, array<string, mixed>>>  $tickets
      */
-    private function fakeSite(array $arguments, ?array $events, array $tickets, int &$chatCalls, ?callable $inspect = null): void
+    private function fakeSite(array $arguments, ?array $events, array $tickets, int &$chatCalls, ?callable $inspect = null, string $finalText = 'Resposta escrita pelo modelo.'): void
     {
-        Http::fake(function ($request) use ($arguments, $events, $tickets, &$chatCalls, $inspect) {
+        Http::fake(function ($request) use ($arguments, $events, $tickets, &$chatCalls, $inspect, $finalText) {
             if (str_contains($request->url(), 'chat/completions')) {
                 $chatCalls++;
 
                 if ($inspect !== null) {
                     $inspect($request->data());
+                }
+
+                if ($chatCalls > 1) {
+                    $tool = collect($request->data()['messages'])->last(fn (array $message): bool => ($message['role'] ?? '') === 'tool');
+                    $this->toolData = (array) json_decode((string) ($tool['content'] ?? '{}'), true);
+
+                    return $this->openAI(['role' => 'assistant', 'content' => $finalText]);
                 }
 
                 return $this->openAI([

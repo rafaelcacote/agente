@@ -17,6 +17,20 @@ final class VisitSlots
 
     public const COMO = 'Liste somente os itens de horarios. Cada um tem horario e situacao: disponivel (há vaga; informe vagas), em_andamento (o turno começou e ainda há vaga; informe vagas e minutos_restantes), esgotado (sem vaga) ou nao_liberado (ainda não abriu para reserva). Comece pelos que têm vaga. Se houver, diga em seguida quais estão esgotados e quais não foram liberados. Não cite horário ausente dessa lista, nem os que já encerraram. Não descreva a visitação como um intervalo único e não use totais do dia como vagas de um turno. Não fale de preço. Se horarios vier vazio, diga que não há turno com vaga nesse período.';
 
+    /** Como o modelo deve transformar o resultado de consult() em resposta ao visitante. */
+    public const COMO_RESPOSTA = 'Escreva a resposta ao visitante com estes dados, no tom do atendimento. '
+        .'Responda primeiro exatamente o que a pessoa perguntou: se ela citou um dia ou um horário, fale dele antes de tudo. '
+        .'Se a mensagem também tiver outra dúvida (cancelamento, troca de data, regras, crianças), responda essa parte pelo prompt, na mesma mensagem. '
+        .'Se a pessoa disse que você errou, reconheça em poucas palavras e responda certo. '
+        .'Com até 4 turnos com vaga, cite cada horário. Com mais, resuma em faixas (por exemplo, "das 15h às 16h30 e das 18h30 às 20h30") e ofereça a lista completa. '
+        .'Cite a quantidade de vagas só quando for menor que 10 ou quando a pessoa perguntar. '
+        .'Esgotados e ainda não liberados: mencione em uma frase curta, só quando ajudar (por exemplo, quando a pessoa perguntou por um deles ou quando não há vaga). '
+        .'turnos_em_andamento_com_vaga já começaram: diga quantos minutos restam. '
+        .'Se um dia pedido estiver em datas_pedidas_sem_visitacao, diga que ainda não há visitação aberta nele e ofereça as outras_datas_com_visitacao. Se não houver outras, diga que os ingressos são liberados toda semana no site. '
+        .'turnos_ainda_nao_liberados ainda não abriram para reserva: não invente quando abrem. '
+        .'Use link_reserva só quando houver vaga e a pessoa puder reservar, e não repita o link se ele já foi enviado nesta conversa. '
+        .'Não cite horário, vaga ou data que não esteja nestes dados. Não fale de preço. Texto simples, sem negrito nem títulos.';
+
     /**
      * @param  callable(int): string  $ticketsFor
      */
@@ -173,31 +187,93 @@ final class VisitSlots
     /**
      * @param  callable(int): string  $ticketsFor
      */
-    public function answer(string $eventsJson, callable $ticketsFor, Carbon $now, string $today, string $period, ?string $date, ?string $site): string
+    /**
+     * Consulta os dias pedidos e devolve os dados para o modelo redigir a resposta,
+     * mais um texto pronto que só é usado se o modelo não responder.
+     *
+     * @param  callable(int): string  $ticketsFor
+     * @param  array<int, string>  $dates  dias pedidos, quando periodo for data
+     * @return array{dados: array<string, mixed>, texto: string}
+     */
+    public function consult(string $eventsJson, callable $ticketsFor, Carbon $now, string $today, string $period, array $dates, ?string $site): array
     {
         $tomorrow = date('Y-m-d', (int) strtotime($today.' 12:00:00 +1 day'));
+        $dates = array_values(array_unique(array_filter($dates, fn (mixed $day): bool => is_string($day) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $day) === 1)));
+        sort($dates);
+        $passed = [];
+        $passedOnly = null;
 
         if ($period === 'data') {
-            if ($date === null) {
+            $passed = array_values(array_filter($dates, fn (string $day): bool => $day < $today));
+            $dates = array_values(array_filter($dates, fn (string $day): bool => $day >= $today));
+
+            if ($dates === [] && $passed === []) {
                 $period = 'a_partir_de_hoje';
-            } elseif ($date < $today) {
-                return 'O dia '.substr(SameDayRecords::label($date), 0, 5).' já passou. Quer que eu veja os próximos dias?';
-            } elseif ($date === $today) {
+            } elseif ($dates === []) {
+                $passedOnly = 'O dia '.substr(SameDayRecords::label($passed[0]), 0, 5).' já passou. Quer que eu veja os próximos dias?';
+            } elseif ($dates === [$today]) {
                 $period = 'hoje';
-            } elseif ($date === $tomorrow) {
+            } elseif ($dates === [$tomorrow]) {
                 $period = 'amanha';
             }
         }
 
+        $wanted = match ($period) {
+            'hoje' => [$today],
+            'amanha' => [$tomorrow],
+            'data' => $dates,
+            default => null,
+        };
+
         $data = json_decode($eventsJson, true);
 
         if (! is_array($data) || array_key_exists('erro', $data) || ! is_array($data['data'] ?? null)) {
-            return $this->unavailable($site);
+            return [
+                'dados' => $this->withGuidance(['erro' => 'Não foi possível consultar os horários agora.'], $site),
+                'texto' => $this->unavailable($site),
+            ];
         }
 
+        if ($passedOnly !== null) {
+            $this->collectUpcomingDays($data['data'], $today);
+
+            return [
+                'dados' => $this->withGuidance([
+                    'hoje' => $this->when($today, $today),
+                    'datas_que_ja_passaram' => array_map(fn (string $day): string => $this->when($day, $today), $passed),
+                    'datas' => [],
+                    'outras_datas_com_visitacao' => $this->otherDayLabels([], $today),
+                ], $site),
+                'texto' => $passedOnly,
+            ];
+        }
+
+        $attached = null;
+        $texto = $this->answerText($data, $ticketsFor, $now, $today, $period, $dates, $site, $attached);
+        $decoded = json_decode($attached, true);
+
+        return [
+            'dados' => $this->facts(is_array($decoded) ? $decoded : [], $now, $today, $period, $wanted, $passed, $site),
+            'texto' => $texto,
+        ];
+    }
+
+    /**
+     * Texto pronto da consulta. Mantido como reserva quando o modelo não devolve texto.
+     *
+     * @param  callable(int): string  $ticketsFor
+     */
+    public function answer(string $eventsJson, callable $ticketsFor, Carbon $now, string $today, string $period, ?string $date, ?string $site): string
+    {
+        return $this->consult($eventsJson, $ticketsFor, $now, $today, $period, $date === null ? [] : [$date], $site)['texto'];
+    }
+
+    /** @param  array<int, mixed>  $events */
+    private function collectUpcomingDays(array $events, string $today): void
+    {
         $this->upcomingDays = [];
 
-        foreach ($data['data'] as $event) {
+        foreach ($events as $event) {
             $day = is_array($event) ? $this->eventDay($event) : null;
 
             if ($day !== null && $day >= $today) {
@@ -207,8 +283,21 @@ final class VisitSlots
 
         ksort($this->upcomingDays);
         $this->upcomingDays = array_values($this->upcomingDays);
+    }
 
-        $data['data'] = array_values(array_filter($data['data'], function (mixed $event) use ($period, $date, $today, $tomorrow): bool {
+    /**
+     * @param  array<string, mixed>  $data
+     * @param  callable(int): string  $ticketsFor
+     * @param  array<int, string>  $dates
+     */
+    private function answerText(array $data, callable $ticketsFor, Carbon $now, string $today, string $period, array $dates, ?string $site, ?string &$attached): string
+    {
+        $tomorrow = date('Y-m-d', (int) strtotime($today.' 12:00:00 +1 day'));
+        $date = $dates[0] ?? null;
+
+        $this->collectUpcomingDays($data['data'], $today);
+
+        $data['data'] = array_values(array_filter($data['data'], function (mixed $event) use ($period, $dates, $today, $tomorrow): bool {
             if (! is_array($event)) {
                 return false;
             }
@@ -222,7 +311,7 @@ final class VisitSlots
             return match ($period) {
                 'hoje' => $day === $today,
                 'amanha' => $day === $today || $day === $tomorrow,
-                'data' => $day === $date,
+                'data' => in_array($day, $dates, true),
                 default => true,
             };
         }));
@@ -240,6 +329,147 @@ final class VisitSlots
         };
 
         return $reply ?? $this->unavailable($site);
+    }
+
+    /**
+     * @param  array<string, mixed>  $decoded
+     * @param  array<int, string>|null  $wanted  dias pedidos; null quando a pergunta não citou um dia
+     * @param  array<int, string>  $passed
+     * @return array<string, mixed>
+     */
+    private function facts(array $decoded, Carbon $now, string $today, string $period, ?array $wanted, array $passed, ?string $site): array
+    {
+        $days = [];
+
+        foreach (is_array($decoded['data'] ?? null) ? $decoded['data'] : [] as $event) {
+            $day = is_array($event) ? $this->eventDay($event) : null;
+
+            if ($day === null || $day < $today) {
+                continue;
+            }
+
+            if ($wanted !== null && ! in_array($day, $wanted, true)) {
+                continue;
+            }
+
+            if ($period === 'proximos_dias' && $day === $today) {
+                continue;
+            }
+
+            $days[] = $this->dayFacts($event, $day, $today);
+        }
+
+        $weekdays = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+        $facts = [
+            'hoje' => $weekdays[(int) date('w', (int) strtotime($today.' 12:00:00'))].', '.SameDayRecords::label($today),
+            'agora' => $now->format('H:i'),
+            'pedido' => match ($period) {
+                'proximos_dias' => 'próximos dias, sem contar hoje',
+                'a_partir_de_hoje' => 'qualquer data a partir de hoje',
+                default => implode(' e ', array_map(fn (string $day): string => $this->when($day, $today), $wanted ?? [])),
+            },
+            'datas' => $days,
+        ];
+
+        if ($wanted !== null) {
+            $missing = array_values(array_diff($wanted, array_column($days, 'data')));
+
+            if ($missing !== []) {
+                $facts['datas_pedidas_sem_visitacao'] = array_map(fn (string $day): string => $this->when($day, $today), $missing);
+            }
+
+            if (in_array($today, $missing, true) && (int) ($decoded['eventos_encerrados_omitidos'] ?? 0) > 0) {
+                $facts['observacao'] = 'Os turnos de hoje já encerraram.';
+            }
+
+            $others = $this->otherDayLabels(array_merge($wanted, $passed), $today);
+
+            if ($others !== []) {
+                $facts['outras_datas_com_visitacao'] = $others;
+            }
+        }
+
+        if ($passed !== []) {
+            $facts['datas_que_ja_passaram'] = array_map(fn (string $day): string => $this->when($day, $today), $passed);
+        }
+
+        return $this->withGuidance($facts, $site);
+    }
+
+    /**
+     * @param  array<string, mixed>  $event
+     * @return array<string, mixed>
+     */
+    private function dayFacts(array $event, string $day, string $today): array
+    {
+        $facts = ['data' => $day, 'dia' => $this->when($day, $today)];
+        $open = [];
+        $running = [];
+        $soldOut = [];
+        $closed = [];
+
+        foreach (is_array($event['horarios'] ?? null) ? $event['horarios'] : [] as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+
+            $time = trim((string) ($row['horario'] ?? ''));
+
+            match ((string) ($row['situacao'] ?? '')) {
+                'disponivel' => $open[] = ['horario' => $time, 'vagas' => (int) ($row['vagas'] ?? 0)],
+                'em_andamento' => $running[] = ['horario' => $time, 'vagas' => (int) ($row['vagas'] ?? 0), 'minutos_restantes' => (int) ($row['minutos_restantes'] ?? 0)],
+                'esgotado' => $soldOut[] = $time,
+                'nao_liberado' => $closed[] = $time,
+                default => null,
+            };
+        }
+
+        $facts['turnos_com_vaga'] = $open;
+
+        if ($running !== []) {
+            $facts['turnos_em_andamento_com_vaga'] = $running;
+        }
+
+        $facts['turnos_esgotados'] = $soldOut;
+        $facts['turnos_ainda_nao_liberados'] = $closed;
+
+        if ((int) ($event['horarios_encerrados_omitidos'] ?? 0) > 0) {
+            $facts['turnos_que_ja_encerraram_hoje'] = (int) $event['horarios_encerrados_omitidos'];
+        }
+
+        if (is_string($event['horarios_aviso'] ?? null)) {
+            $facts['aviso'] = $event['horarios_aviso'];
+        }
+
+        return $facts;
+    }
+
+    /**
+     * @param  array<int, string>  $exclude
+     * @return array<int, string>
+     */
+    private function otherDayLabels(array $exclude, string $today): array
+    {
+        $days = array_values(array_filter($this->upcomingDays, fn (string $day): bool => ! in_array($day, $exclude, true)));
+
+        return array_map(fn (string $day): string => $this->shortWhen($day, $today), array_slice($days, 0, 6));
+    }
+
+    /**
+     * @param  array<string, mixed>  $facts
+     * @return array<string, mixed>
+     */
+    private function withGuidance(array $facts, ?string $site): array
+    {
+        $site = is_string($site) ? rtrim($site, '/') : '';
+
+        if ($site !== '') {
+            $facts['link_reserva'] = $site;
+        }
+
+        $facts['como_responder'] = self::COMO_RESPOSTA;
+
+        return $facts;
     }
 
     private function emptyAnswer(string $period, ?string $date, string $today, mixed $decoded, ?string $site): string
