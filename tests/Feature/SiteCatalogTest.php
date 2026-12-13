@@ -254,6 +254,30 @@ class SiteCatalogTest extends TestCase
 
         $this->assertSame('Para cancelar, fale com o suporte pelo WhatsApp (92) 98225-2000.', $reply);
         $this->assertStringNotContainsString('Boa notícia', $reply);
+        $this->assertStringContainsString('reserva que já fez', $this->toolData['atencao']);
+        $this->assertStringContainsString('nunca as reservas da pessoa', $this->toolData['como_responder']);
+    }
+
+    public function test_the_prompt_says_booking_questions_do_not_use_the_slot_consultation(): void
+    {
+        $this->at('2026-12-11 21:45:00');
+        $chatCalls = 0;
+        $system = '';
+
+        $this->fakeSite(
+            ['periodo' => 'hoje'],
+            [$this->event(130, '2026-12-11', 'Hoje')],
+            [130 => [$this->sector('21:30', null, 35)]],
+            $chatCalls,
+            function (array $payload) use (&$system): void {
+                $system = (string) ($payload['messages'][0]['content'] ?? '');
+            },
+        );
+
+        $this->ask('tem vaga hoje?');
+
+        $this->assertStringContainsString('reserva que a pessoa já fez (cancelar', $system);
+        $this->assertArrayNotHasKey('atencao', $this->toolData);
     }
 
     public function test_the_ready_text_is_used_only_when_the_model_returns_nothing(): void
@@ -296,6 +320,8 @@ class SiteCatalogTest extends TestCase
 
         $this->assertSame('próximos dias, sem contar hoje', $this->toolData['pedido']);
         $this->assertSame([], $this->toolData['datas']);
+        $this->assertSame('hoje (06/12)', $this->toolData['situacao_de_hoje']['dia']);
+        $this->assertSame(['18:00'], $this->toolData['situacao_de_hoje']['turnos_esgotados']);
         $this->assertStringNotContainsString('04/12', (string) json_encode($this->toolData));
         $this->assertStringNotContainsString('05/12', (string) json_encode($this->toolData));
         Http::assertNotSent(fn ($request) => $request->url() === $this->site.'/api/events/115/tickets');
@@ -319,6 +345,24 @@ class SiteCatalogTest extends TestCase
         $this->assertSame(['sexta-feira, 04/12'], $this->toolData['datas_que_ja_passaram']);
         $this->assertSame([], $this->toolData['datas']);
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/tickets'));
+    }
+
+    public function test_upcoming_days_also_tell_the_model_that_today_still_has_room(): void
+    {
+        $this->at('2026-12-13 09:22:00');
+        $chatCalls = 0;
+
+        $this->fakeSite(
+            ['periodo' => 'proximos_dias'],
+            [$this->event(140, '2026-12-13', 'Hoje')],
+            [140 => [$this->sector('15:00', null, 35), $this->sector('16:30', 'Setor esgotado', 0)]],
+            $chatCalls,
+        );
+
+        $this->ask('quais os proximos eventos?');
+
+        $this->assertSame([], $this->toolData['datas']);
+        $this->assertSame([['horario' => '15:00', 'vagas' => 35]], $this->toolData['situacao_de_hoje']['turnos_com_vaga']);
     }
 
     public function test_several_days_come_as_one_entry_each(): void

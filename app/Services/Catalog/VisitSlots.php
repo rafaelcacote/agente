@@ -26,6 +26,8 @@ final class VisitSlots
         .'Cite a quantidade de vagas só quando for menor que 10 ou quando a pessoa perguntar. '
         .'Esgotados e ainda não liberados: mencione em uma frase curta, só quando ajudar (por exemplo, quando a pessoa perguntou por um deles ou quando não há vaga). '
         .'turnos_em_andamento_com_vaga já começaram: diga quantos minutos restam. '
+        .'Estes dados mostram só as datas abertas no site, nunca as reservas da pessoa: não conclua nada sobre o agendamento dela a partir deles (por exemplo, que não precisa cancelar). Dúvida sobre reserva já feita se responde pelo prompt ou com o contato do suporte. '
+        .'situacao_de_hoje aparece quando a pessoa pediu os próximos dias: se não houver datas, ou se hoje ainda tiver vaga, mencione hoje em uma frase. '
         .'Se um dia pedido estiver em datas_pedidas_sem_visitacao, diga que ainda não há visitação aberta nele e ofereça as outras_datas_com_visitacao. Se não houver outras, diga que os ingressos são liberados toda semana no site. '
         .'turnos_ainda_nao_liberados ainda não abriram para reserva: não invente quando abrem. '
         .'Use link_reserva só quando houver vaga e a pessoa puder reservar, e não repita o link se ele já foi enviado nesta conversa. '
@@ -353,6 +355,8 @@ final class VisitSlots
             }
 
             if ($period === 'proximos_dias' && $day === $today) {
+                $todayFacts = $this->dayFacts($event, $day, $today);
+
                 continue;
             }
 
@@ -370,6 +374,10 @@ final class VisitSlots
             },
             'datas' => $days,
         ];
+
+        if (isset($todayFacts)) {
+            $facts['situacao_de_hoje'] = $todayFacts;
+        }
 
         if ($wanted !== null) {
             $missing = array_values(array_diff($wanted, array_column($days, 'data')));

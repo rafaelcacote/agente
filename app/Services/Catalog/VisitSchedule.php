@@ -92,7 +92,17 @@ final class VisitSchedule
         return 'Para eventos, vagas, horários e datas, chame '.self::TOOL.' antes de responder. Ela consulta o site na hora. '
             .'Nunca diga que não tem informação sobre eventos ou horários sem chamar essa consulta. '
             .'Nunca responda vagas ou turnos com o horário de funcionamento do prompt. '
-            .'Para valor, regras, crianças, animais, chuva, login, grupos e contatos, responda pelo prompt sem chamar '.self::TOOL.'.';
+            .'Para valor, regras, crianças, animais, chuva, login, grupos e contatos, responda pelo prompt sem chamar '.self::TOOL.'. '
+            .'Pergunta sobre uma reserva que a pessoa já fez (cancelar, desmarcar, trocar data ou titular, ver o ingresso) não é sobre vagas: não chame '.self::TOOL.'. '
+            .'Responda pelo prompt e, se ele não tiver a resposta, passe o contato do suporte. A consulta mostra só as datas abertas no site, nunca as reservas de alguém.';
+    }
+
+    /** A mensagem fala de uma reserva que a pessoa já fez, não de vagas. */
+    public static function asksAboutOwnBooking(string $message): bool
+    {
+        $text = mb_strtolower($message);
+
+        return preg_match('/cancel|desmarc|remarc|reagend|trocar (a |de )?(data|dia|hor[aá]rio|titular)|mudar (a |de )?(data|dia|hor[aá]rio|titular)|alterar (a |de )?(data|dia|hor[aá]rio|titular)|titularidade|transferir (o |meu |meus )?ingresso|n[aã]o vou (poder )?(ir|comparecer)|meu (agendamento|ingresso)|minha reserva/u', $text) === 1;
     }
 
     /**
@@ -119,7 +129,7 @@ final class VisitSchedule
 
         $events = $this->runner->run(['function' => ['name' => self::EVENTS, 'arguments' => '{}']]);
 
-        return (new VisitSlots)->consult(
+        $result = (new VisitSlots)->consult(
             $events,
             fn (int $id): string => $this->runner->run([
                 'function' => ['name' => self::TICKETS, 'arguments' => (string) json_encode(['id' => $id])],
@@ -130,5 +140,13 @@ final class VisitSchedule
             $dates,
             $site,
         );
+
+        if (self::asksAboutOwnBooking($lastUserMessage)) {
+            $result['dados'] = ['atencao' => 'A pessoa perguntou sobre uma reserva que já fez, não sobre vagas. '
+                .'Responda essa dúvida pelo prompt; se ele não trouxer a regra, diga que não tem essa informação e passe o contato do suporte. '
+                .'Não diga que ela não precisa cancelar nem que a reserva não existe: esta consulta não enxerga reservas.'] + $result['dados'];
+        }
+
+        return $result;
     }
 }

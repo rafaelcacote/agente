@@ -3,6 +3,7 @@
 namespace Tests\Unit;
 
 use App\Services\Catalog\RequestedDays;
+use App\Services\Catalog\VisitSchedule;
 use PHPUnit\Framework\TestCase;
 
 class RequestedDaysTest extends TestCase
@@ -52,6 +53,16 @@ class RequestedDaysTest extends TestCase
         $this->assertNull(RequestedDays::resolve('e às 17h?', $this->friday));
         $this->assertNull(RequestedDays::resolve('quais eventos disponiveis', $this->friday));
         $this->assertNull(RequestedDays::resolve('posso ir uma segunda vez?', $this->friday));
+    }
+
+    public function test_questions_about_an_existing_booking_are_recognized(): void
+    {
+        $this->assertTrue(VisitSchedule::asksAboutOwnBooking('fiz um agendamento para amanhã, como faço para cancelar?'));
+        $this->assertTrue(VisitSchedule::asksAboutOwnBooking('Consigo alterar a data do meu agendamento?'));
+        $this->assertTrue(VisitSchedule::asksAboutOwnBooking('Alterar a titularidade'));
+        $this->assertTrue(VisitSchedule::asksAboutOwnBooking('não vou poder ir amanhã'));
+        $this->assertFalse(VisitSchedule::asksAboutOwnBooking('tem vaga amanhã?'));
+        $this->assertFalse(VisitSchedule::asksAboutOwnBooking('quais horarios estao esgotados na quinta?'));
     }
 
     /** @return array<int, string>|null */
