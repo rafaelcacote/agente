@@ -10,9 +10,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 class AuthenticateTenantApiKey
 {
-    public function __construct(private TenantOriginResolver $resolver)
-    {
-    }
+    public function __construct(private TenantOriginResolver $resolver) {}
 
     public function handle(Request $request, Closure $next): Response
     {
@@ -73,7 +71,7 @@ class AuthenticateTenantApiKey
     {
         return response()->json([
             'success' => false,
-            'error'   => $message,
+            'error' => $message,
         ], 401);
     }
 }

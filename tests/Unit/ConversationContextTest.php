@@ -15,14 +15,14 @@ class ConversationContextTest extends TestCase
     public function test_context_messages_are_in_chronological_order(): void
     {
         $tenant = Tenant::create([
-            'name'      => 'Test',
-            'slug'      => 'test',
+            'name' => 'Test',
+            'slug' => 'test',
             'is_active' => true,
         ]);
 
         $conversation = Conversation::create([
             'tenant_id' => $tenant->id,
-            'source'    => 'test',
+            'source' => 'test',
         ]);
 
         $pairs = [
@@ -35,8 +35,8 @@ class ConversationContextTest extends TestCase
         foreach ($pairs as [$role, $content]) {
             Message::create([
                 'conversation_id' => $conversation->id,
-                'role'            => $role,
-                'content'         => $content,
+                'role' => $role,
+                'content' => $content,
             ]);
         }
 

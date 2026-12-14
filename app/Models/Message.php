@@ -58,7 +58,7 @@ class Message extends Model
     public function toOpenAIFormat(): array
     {
         return [
-            'role'    => $this->role,
+            'role' => $this->role,
             'content' => $this->content,
         ];
     }

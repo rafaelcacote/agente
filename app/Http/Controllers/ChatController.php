@@ -12,9 +12,7 @@ use Throwable;
 
 class ChatController extends Controller
 {
-    public function __construct(private ChatService $chatService)
-    {
-    }
+    public function __construct(private ChatService $chatService) {}
 
     /**
      * Exibe a interface de teste do chat (rota web).
@@ -37,34 +35,34 @@ class ChatController extends Controller
     {
         try {
             $result = $this->chatService->sendMessage(
-                userMessage:      $request->string('message')->trim()->value(),
+                userMessage: $request->string('message')->trim()->value(),
                 conversationUuid: $request->input('conversation_uuid'),
-                source:           $request->input('source', 'web'),
-                metadata:         $request->input('metadata', []),
-                ipAddress:        $request->ip() ?? '',
-                userAgent:        $request->userAgent(),
-                tenantSlug:       $request->filled('tenant_slug')
+                source: $request->input('source', 'web'),
+                metadata: $request->input('metadata', []),
+                ipAddress: $request->ip() ?? '',
+                userAgent: $request->userAgent(),
+                tenantSlug: $request->filled('tenant_slug')
                     ? $request->string('tenant_slug')->trim()->value()
                     : null,
             );
 
             return response()->json([
                 'success' => true,
-                'data'    => $result,
+                'data' => $result,
             ]);
 
         } catch (RuntimeException $e) {
             // Erros de negócio/integração: mensagem amigável exposta ao cliente
             return response()->json([
                 'success' => false,
-                'error'   => $e->getMessage(),
+                'error' => $e->getMessage(),
             ], 422);
 
         } catch (Throwable $e) {
             // Erros inesperados: não expor detalhes ao cliente
             return response()->json([
                 'success' => false,
-                'error'   => 'Ocorreu um erro interno. Por favor, tente novamente.',
+                'error' => 'Ocorreu um erro interno. Por favor, tente novamente.',
             ], 500);
         }
     }
@@ -82,19 +80,19 @@ class ChatController extends Controller
             ->firstOrFail();
 
         $messages = $conversation->messages->map(fn ($msg) => [
-            'id'         => $msg->id,
-            'role'       => $msg->role,
-            'content'    => $msg->content,
+            'id' => $msg->id,
+            'role' => $msg->role,
+            'content' => $msg->content,
             'created_at' => $msg->created_at->toIso8601String(),
         ]);
 
         return response()->json([
             'success' => true,
-            'data'    => [
+            'data' => [
                 'conversation_uuid' => $conversation->uuid,
-                'tenant_slug'       => $conversation->tenant?->slug,
-                'status'            => $conversation->status,
-                'messages'          => $messages,
+                'tenant_slug' => $conversation->tenant?->slug,
+                'status' => $conversation->status,
+                'messages' => $messages,
             ],
         ]);
     }

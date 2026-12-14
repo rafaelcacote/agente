@@ -14,9 +14,7 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class MergeChatCorsOrigins
 {
-    public function __construct(private AllowedOriginRegistry $registry)
-    {
-    }
+    public function __construct(private AllowedOriginRegistry $registry) {}
 
     public function handle(Request $request, Closure $next): Response
     {

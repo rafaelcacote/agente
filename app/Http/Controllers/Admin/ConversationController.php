@@ -52,9 +52,9 @@ class ConversationController extends Controller
         $conversation->load(['tenant', 'messages']);
 
         $tokenStats = [
-            'prompt'     => $conversation->messages->sum('prompt_tokens'),
+            'prompt' => $conversation->messages->sum('prompt_tokens'),
             'completion' => $conversation->messages->sum('completion_tokens'),
-            'total'      => $conversation->messages->sum('total_tokens'),
+            'total' => $conversation->messages->sum('total_tokens'),
         ];
 
         return view('admin.conversations.show', compact('conversation', 'tokenStats'));
