@@ -200,7 +200,7 @@ class SiteCatalogTest extends TestCase
         $this->assertCount(1, $this->toolData['datas']);
         $day = $this->toolData['datas'][0];
         $this->assertSame('hoje (05/12)', $day['dia']);
-        $this->assertSame([['horario' => '18:30', 'vagas' => 35]], $day['turnos_com_vaga']);
+        $this->assertSame(['18:30'], $day['turnos_com_vaga']);
         $this->assertSame(['17:00'], $day['turnos_esgotados']);
         $this->assertSame(['17:30'], $day['turnos_ainda_nao_liberados']);
         $this->assertSame(2, $day['turnos_que_ja_encerraram_hoje']);
@@ -208,6 +208,31 @@ class SiteCatalogTest extends TestCase
         $this->assertStringContainsString('Responda primeiro exatamente o que a pessoa perguntou', $this->toolData['como_responder']);
         $this->assertStringNotContainsString('Fetec', (string) json_encode($this->toolData));
         Http::assertNotSent(fn ($request) => $request->url() === $this->site.'/api/events/117/tickets');
+    }
+
+    public function test_the_model_never_gets_a_number_of_places(): void
+    {
+        $this->at('2026-12-15 17:40:00');
+        $chatCalls = 0;
+
+        $this->fakeSite(
+            ['periodo' => 'amanha'],
+            [$this->event(124, '2026-12-16', 'Amanhã') + ['estatisticas' => ['capacidade_total' => 385, 'vendidos_total' => 237]]],
+            [124 => [$this->sector('15:00', null, 35), $this->sector('17:00', 'Setor esgotado', 0)]],
+            $chatCalls,
+        );
+
+        $this->ask('quantas vagas tem amanhã?');
+
+        $this->assertSame(['15:00'], $this->toolData['datas'][0]['turnos_com_vaga']);
+        $days = (string) json_encode($this->toolData['datas']);
+
+        // Nem a capacidade do turno, nem os totais do dia, nem o saldo calculado.
+        foreach (['35', '385', '237', '148'] as $number) {
+            $this->assertStringNotContainsString($number, $days);
+        }
+
+        $this->assertStringContainsString('nunca cite, calcule ou estime um número', $this->toolData['como_responder']);
     }
 
     public function test_sunday_is_resolved_on_the_server_even_when_the_model_picks_saturday(): void
@@ -231,7 +256,7 @@ class SiteCatalogTest extends TestCase
         $this->ask('E domingo ?');
 
         $this->assertSame(['domingo, 13/12'], array_column($this->toolData['datas'], 'dia'));
-        $this->assertSame([['horario' => '16:00', 'vagas' => 8]], $this->toolData['datas'][0]['turnos_com_vaga']);
+        $this->assertSame(['16:00'], $this->toolData['datas'][0]['turnos_com_vaga']);
         $this->assertSame(['sábado (12/12)'], $this->toolData['outras_datas_com_visitacao']);
         Http::assertNotSent(fn ($request) => $request->url() === $this->site.'/api/events/130/tickets');
     }
@@ -297,7 +322,8 @@ class SiteCatalogTest extends TestCase
         $reply = $this->ask('tem vaga hoje?');
 
         $this->assertStringStartsWith('Boa notícia: ainda há vagas para hoje (05/12)!', $reply);
-        $this->assertStringContainsString('- 18:30 — 35 vagas', $reply);
+        $this->assertStringContainsString("\n- 18:30\n", $reply);
+        $this->assertStringNotContainsString('35', $reply);
     }
 
     public function test_upcoming_days_leave_past_dates_and_today_out(): void
@@ -362,7 +388,7 @@ class SiteCatalogTest extends TestCase
         $this->ask('quais os proximos eventos?');
 
         $this->assertSame([], $this->toolData['datas']);
-        $this->assertSame([['horario' => '15:00', 'vagas' => 35]], $this->toolData['situacao_de_hoje']['turnos_com_vaga']);
+        $this->assertSame(['15:00'], $this->toolData['situacao_de_hoje']['turnos_com_vaga']);
     }
 
     public function test_several_days_come_as_one_entry_each(): void
@@ -396,7 +422,7 @@ class SiteCatalogTest extends TestCase
         $this->ask('quais os proximos eventos?');
 
         $this->assertSame(['quarta-feira, 09/12', 'quinta-feira, 10/12', 'sexta-feira, 11/12'], array_column($this->toolData['datas'], 'dia'));
-        $this->assertSame(['15:00', '15:30', '16:00', '20:30'], array_column($this->toolData['datas'][0]['turnos_com_vaga'], 'horario'));
+        $this->assertSame(['15:00', '15:30', '16:00', '20:30'], $this->toolData['datas'][0]['turnos_com_vaga']);
         $this->assertSame(['17:30'], $this->toolData['datas'][0]['turnos_ainda_nao_liberados']);
         $this->assertSame([], $this->toolData['datas'][2]['turnos_com_vaga']);
         $this->assertSame(['15:00'], $this->toolData['datas'][2]['turnos_esgotados']);

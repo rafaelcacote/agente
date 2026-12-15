@@ -21,11 +21,21 @@ class VisitSlotsTest extends TestCase
             ['esgotado', 'nao_liberado', 'disponivel'],
             array_column($result['horarios'], 'situacao'),
         );
-        $this->assertSame(35, $result['horarios'][2]['vagas']);
         $this->assertSame(3, $result['horarios_encerrados_omitidos']);
         $this->assertArrayNotHasKey('outros_setores', $result);
         $this->assertStringNotContainsString('Fetec', json_encode($result['data']));
         $this->assertStringNotContainsString('valor', json_encode($result['data']));
+    }
+
+    public function test_the_slot_capacity_is_never_sent_as_places_left(): void
+    {
+        $now = Carbon::parse('2026-12-05 15:10:00', 'America/Manaus');
+        $json = (new VisitSlots)->annotate($this->tickets(), $now, true);
+        $result = json_decode($json, true);
+
+        $this->assertStringContainsString('"quantidade":35', str_replace(' ', '', $this->tickets()));
+        $this->assertStringNotContainsString('35', (string) json_encode([$result['data'], $result['horarios']]));
+        $this->assertStringContainsString('não cite número de vagas por horário', $result['como_responder_horarios']);
     }
 
     public function test_a_slot_still_inside_its_twenty_minutes_stays_in_progress(): void
@@ -36,7 +46,7 @@ class VisitSlotsTest extends TestCase
 
         $this->assertSame('em_andamento', $byTime['15:00']['situacao']);
         $this->assertSame(10, $byTime['15:00']['minutos_restantes']);
-        $this->assertSame(35, $byTime['15:00']['vagas']);
+        $this->assertArrayNotHasKey('vagas', $byTime['15:00']);
         $this->assertSame('disponivel', $byTime['15:30']['situacao']);
         $this->assertSame('esgotado', $byTime['16:00']['situacao']);
     }
@@ -107,7 +117,8 @@ class VisitSlotsTest extends TestCase
         $reply = (new VisitSlots)->reply($attached, '2026-12-05', 'https://www.miranteedileusaloz.com.br');
 
         $this->assertStringStartsWith('Boa notícia: ainda há vagas para hoje (05/12)!', (string) $reply);
-        $this->assertStringContainsString('- 18:30 — 35 vagas', (string) $reply);
+        $this->assertStringContainsString("\n- 18:30\n", (string) $reply);
+        $this->assertStringNotContainsString('35', (string) $reply);
         $this->assertStringContainsString('Já esgotados: 17:00.', (string) $reply);
         $this->assertStringContainsString('O horário das 17:30 ainda não foi liberado para reserva.', (string) $reply);
         $this->assertStringContainsString('Garanta o seu horário: https://www.miranteedileusaloz.com.br', (string) $reply);
