@@ -96,6 +96,7 @@ Adicione uma linha no HTML do site do cliente:
 - A `conversation_uuid` é salva em `localStorage` por tenant — ao recarregar a página, a conversa é retomada.
 - Botão **↺** no header do chat inicia uma nova conversa.
 - O campo `source` enviado à API é `widget`.
+- Nas respostas do assistente, endereços, e-mails e telefones com DDD viram links: site abre em outra aba, celular abre o WhatsApp (`wa.me`), telefone fixo abre a ligação.
 
 ### Páginas de demonstração
 
