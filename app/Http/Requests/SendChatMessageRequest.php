@@ -75,6 +75,10 @@ class SendChatMessageRequest extends FormRequest
 
             'source' => ['nullable', 'string', 'max:50'],
 
+            // Ações que o widget sabe abrir; as desconhecidas são ignoradas.
+            'capabilities' => ['nullable', 'array', 'max:10'],
+            'capabilities.*' => ['string', 'max:50'],
+
             'metadata' => ['nullable', 'array', "max:{$maxKeys}"],
             'metadata.*' => ['nullable', 'string', "max:{$maxLength}"],
         ];

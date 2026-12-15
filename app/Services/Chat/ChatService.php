@@ -47,7 +47,8 @@ class ChatService
      * @param  string  $ipAddress  IP do cliente
      * @param  string|null  $userAgent  User-agent do cliente
      * @param  string|null  $tenantSlug  Slug da empresa (omitir na continuação da mesma conversa)
-     * @return array{conversation_uuid: string, tenant_slug: string|null, message: array, reply: array}
+     * @param  array<int, string>  $capabilities  Ações que o widget sabe abrir no navegador
+     * @return array{conversation_uuid: string, tenant_slug: string|null, action: string|null, message: array, reply: array}
      *
      * @throws RuntimeException
      */
@@ -59,9 +60,10 @@ class ChatService
         string $ipAddress = '',
         ?string $userAgent = null,
         ?string $tenantSlug = null,
+        array $capabilities = [],
     ): array {
         return DB::transaction(function () use (
-            $userMessage, $conversationUuid, $source, $metadata, $ipAddress, $userAgent, $tenantSlug
+            $userMessage, $conversationUuid, $source, $metadata, $ipAddress, $userAgent, $tenantSlug, $capabilities
         ) {
             $conversation = $this->resolveConversation(
                 $conversationUuid, $tenantSlug, $source, $metadata, $ipAddress, $userAgent
@@ -82,7 +84,11 @@ class ChatService
             ]);
 
             try {
-                $aiResponse = $this->completeWithTools($conversation, $openAIMessages);
+                $aiResponse = $this->completeWithTools(
+                    $conversation,
+                    $openAIMessages,
+                    in_array(CancelPurchaseAction::NAME, $capabilities, true),
+                );
             } catch (Throwable $e) {
                 Log::error('[Chat] Falha ao chamar OpenAI', [
                     'conversation_uuid' => $conversation->uuid,
@@ -96,6 +102,7 @@ class ChatService
             return [
                 'conversation_uuid' => $conversation->uuid,
                 'tenant_slug' => $conversation->tenant?->slug,
+                'action' => $aiResponse['action'],
                 'message' => [
                     'id' => $userMsg->id,
                     'role' => $userMsg->role,
@@ -211,7 +218,7 @@ class ChatService
         }
     }
 
-    private function completeWithTools(Conversation $conversation, array $messages): array
+    private function completeWithTools(Conversation $conversation, array $messages, bool $canCancel = false): array
     {
         $tenant = $conversation->tenant;
         $baseUrl = $tenant?->catalogBaseUrl();
@@ -229,6 +236,7 @@ class ChatService
         $sawOtherDay = false;
         $sawEmpty = false;
         $scheduleFallback = null;
+        $action = null;
         $lastUserMessage = $this->lastUserText($messages);
 
         if ($baseUrl !== null && $apis !== []) {
@@ -244,6 +252,11 @@ class ChatService
             }
         }
 
+        if ($canCancel) {
+            $tools[] = CancelPurchaseAction::definition();
+            $instructions = trim($instructions.' '.CancelPurchaseAction::instructions());
+        }
+
         $systemPrompt = trim((string) $conversation->system_prompt."\n\n".$this->todayClause($today, $now->format('H:i'), $schedule === null));
 
         if ($tools !== []) {
@@ -255,17 +268,17 @@ class ChatService
         $response = null;
 
         for ($round = 0; $round < 4; $round++) {
-            $choice = $round === 0 && $tools !== [] && $schedule === null && $this->asksForLiveData($messages) ? 'required' : null;
+            $choice = $round === 0 && $runner !== null && $tools !== [] && $schedule === null && $this->asksForLiveData($messages) ? 'required' : null;
 
             try {
                 $response = $this->openAI->chat($messages, $systemPrompt, $round < 3 ? $tools : [], $choice);
             } catch (RuntimeException $e) {
-                // Com os horários já consultados, o texto pronto é melhor do que um erro.
-                if ($scheduleFallback === null || $response === null) {
+                // Com os horários já consultados, ou o cancelamento já pedido, o texto pronto é melhor do que um erro.
+                if (($scheduleFallback === null && $action === null) || $response === null) {
                     throw $e;
                 }
 
-                Log::warning('[Chat] Modelo não redigiu a resposta de horários; usando o texto pronto', [
+                Log::warning('[Chat] Modelo não redigiu a resposta final; usando o texto pronto', [
                     'conversation_uuid' => $conversation->uuid,
                     'error' => $e->getMessage(),
                 ]);
@@ -284,7 +297,7 @@ class ChatService
                 $totalTokens += $response['total_tokens'];
             }
 
-            if ($response['tool_calls'] === [] || $baseUrl === null || $round === 3) {
+            if ($response['tool_calls'] === [] || $tools === [] || $round === 3) {
                 break;
             }
 
@@ -292,6 +305,17 @@ class ChatService
 
             foreach ($response['tool_calls'] as $call) {
                 if (! is_array($call)) {
+                    continue;
+                }
+
+                if ($canCancel && ($call['function']['name'] ?? '') === CancelPurchaseAction::TOOL) {
+                    $action = CancelPurchaseAction::NAME;
+                    $messages[] = [
+                        'role' => 'tool',
+                        'tool_call_id' => (string) ($call['id'] ?? ''),
+                        'content' => CancelPurchaseAction::result(),
+                    ];
+
                     continue;
                 }
 
@@ -336,6 +360,8 @@ class ChatService
 
         if ($content === '' && $scheduleFallback !== null) {
             $content = $scheduleFallback;
+        } elseif ($content === '' && $action !== null) {
+            $content = CancelPurchaseAction::FALLBACK;
         } elseif ($content === '') {
             $content = 'Não consegui consultar os dados do site agora.';
         } elseif ($scheduleFallback === null && $askedToday && ! $sawToday && ($sawOtherDay || $sawEmpty)) {
@@ -343,6 +369,7 @@ class ChatService
         }
 
         $response['content'] = $content;
+        $response['action'] = $action;
 
         $response['prompt_tokens'] = $promptTokens;
         $response['completion_tokens'] = $completionTokens;

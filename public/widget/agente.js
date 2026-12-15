@@ -12,6 +12,11 @@
  *     data-api-key="ag_sua_chave_aqui"
  *     async
  *   ></script>
+ *
+ * Cancelamento de compra pelo chat (opcional, só em sites com a API da BuySystem):
+ *   data-cancelamento="true"   liga o fluxo
+ *   data-site-api="/api"       API do próprio site, chamada com a sessão do visitante
+ *   data-login-url="/entrar"   página de login do site
  */
 (function () {
     'use strict';
@@ -100,6 +105,9 @@
             primaryColor: primaryColor,
             accentColor: accentColor,
             greeting: greeting,
+            cancelEnabled: script.getAttribute('data-cancelamento') === 'true',
+            siteApi: (script.getAttribute('data-site-api') || '/api').replace(/\/$/, ''),
+            loginUrl: script.getAttribute('data-login-url') || '/entrar',
         };
     }
 
@@ -193,6 +201,26 @@
             '.agente-typing span:nth-child(2) { animation-delay: .2s; }' +
             '.agente-typing span:nth-child(3) { animation-delay: .4s; }' +
             '@keyframes agente-bounce { 0%,60%,100% { transform: translateY(0); } 30% { transform: translateY(-5px); } }' +
+            '.agente-card { align-self: stretch; background: #fff; color: #1c3348; border: 1px solid #d5dee6; border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }' +
+            '.agente-card h3 { margin: 0; font-size: 14px; font-weight: 700; }' +
+            '.agente-card p { margin: 0; font-size: 13px; }' +
+            '.agente-card a { color: ' + cfg.primaryColor + '; font-weight: 600; }' +
+            '.agente-card label { font-size: 13px; font-weight: 600; }' +
+            '.agente-card textarea { width: 100%; border: 1px solid #b9c6d1; border-radius: 10px; padding: 9px 11px; font: inherit; font-size: 14px; color: inherit; resize: vertical; }' +
+            '.agente-card .agente-check { display: flex; gap: 8px; align-items: flex-start; font-weight: 400; }' +
+            '.agente-card .agente-check input { margin: 2px 0 0; width: 16px; height: 16px; flex-shrink: 0; }' +
+            '.agente-purchase { display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: #f7f9fb; border: 1px solid #d5dee6; border-radius: 10px; padding: 10px 12px; }' +
+            'button.agente-purchase { cursor: pointer; }' +
+            'button.agente-purchase:hover { border-color: ' + cfg.primaryColor + '; background: #fff; }' +
+            '.agente-purchase strong, .agente-purchase span { display: block; }' +
+            '.agente-purchase span { font-size: 12px; color: #56687a; margin-top: 2px; }' +
+            '.agente-card .agente-warning { background: #fff6dd; color: #614700; border-radius: 10px; padding: 10px 12px; }' +
+            '.agente-card .agente-problem { color: #9f2d2d; font-weight: 600; }' +
+            '.agente-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }' +
+            '.agente-btn { font: inherit; font-size: 13px; font-weight: 700; border-radius: 999px; padding: 9px 16px; cursor: pointer; border: 1px solid #b9c6d1; background: #fff; color: #1c3348; }' +
+            '.agente-btn.danger { background: #a52a2a; border-color: #a52a2a; color: #fff; }' +
+            '.agente-btn:disabled { opacity: .5; cursor: not-allowed; }' +
+            '.agente-card :focus-visible { outline: 2px solid ' + cfg.primaryColor + '; outline-offset: 2px; }' +
             '.agente-error { align-self: center; background: #fde8e8; color: #9f2d2d; border-radius: 999px; padding: 8px 14px; font-size: 12px; text-align: center; max-width: 95%; }' +
             '#agente-footer { border-top: 1px solid #e6edf2; padding: 12px; display: flex; gap: 8px; align-items: flex-end; background: #fff; }' +
             '#agente-input { flex: 1; resize: none; border: 1px solid #d5dee6; border-radius: 999px; padding: 10px 16px; font-family: inherit; font-size: 14px; color: #16324f; background: #f7f9fb; max-height: 100px; outline: none; }' +
@@ -315,6 +343,8 @@
                     conversation_uuid: conversationUuid,
                     tenant_slug: config.tenant,
                     source: 'widget',
+                    // Diz ao servidor que este site abre o cancelamento dentro do chat.
+                    capabilities: config.cancelEnabled ? ['cancelar_compra'] : undefined,
                 }),
             });
 
@@ -330,6 +360,10 @@
             localStorage.setItem(storageKey, conversationUuid);
             historyLoaded = true;
             appendMessage('assistant', data.data.reply.content);
+
+            if (config.cancelEnabled && data.data.action === 'cancelar_compra') {
+                startCancelFlow();
+            }
 
         } catch (err) {
             typingEl.remove();
@@ -377,6 +411,293 @@
             console.warn('[Agente] Não foi possível carregar histórico.', err);
             historyLoaded = true;
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // Cancelamento de compra
+    //
+    // O navegador do visitante fala direto com a API do site, com a sessão dele.
+    // O modelo só abre este fluxo: quem cancela é o clique em "Confirmar
+    // cancelamento", e os dados das compras não passam pelo servidor do agente.
+    // -------------------------------------------------------------------------
+
+    /** Cadastro que o site guarda no login, ou null se não houver login válido. */
+    function siteCustomerId() {
+        try {
+            var auth = JSON.parse(localStorage.getItem('mirante_cliente_auth') || 'null');
+            if (!auth || !auth.id) return null;
+            if (auth.expiresAt && Date.now() >= Number(auth.expiresAt)) return null;
+            return auth.id;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    async function siteRequest(path, options) {
+        var response = await fetch(config.siteApi + path, Object.assign({
+            credentials: 'same-origin',
+            headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
+        }, options || {}));
+        var body = await response.json().catch(function () { return null; });
+
+        if (!response.ok || !body || body.success === false) {
+            var error = new Error((body && body.message) || 'Erro na requisição');
+            error.status = response.status;
+            error.code = (body && body.code) || '';
+            // Só é recusa certa quando o site respondeu com erro do pedido (4xx).
+            error.refused = response.status >= 400 && response.status < 500;
+            throw error;
+        }
+
+        return body.data !== undefined ? body.data : body;
+    }
+
+    /** A API devolve uma linha por ingresso; a compra reúne os de mesmo TRN. */
+    function groupPurchases(rows) {
+        var byTrn = {};
+
+        rows.forEach(function (row) {
+            var trn = Number(row && row.pagamento && row.pagamento.trn);
+            if (!trn) return;
+
+            var purchase = byTrn[trn] || (byTrn[trn] = {
+                trn: trn,
+                name: (row.evento && row.evento.nome) || 'Evento',
+                cancel: row.cancelamento || {},
+                sectors: [],
+                count: 0,
+                transferred: false,
+                received: false,
+            });
+            var transfer = row.transferencia || {};
+            var sector = row.setor && row.setor.nome;
+
+            purchase.count++;
+            if (sector && purchase.sectors.indexOf(sector) === -1) purchase.sectors.push(sector);
+            if (transfer.pedido_transferido === true) purchase.transferred = true;
+            if (transfer.recebido_de) purchase.received = true;
+        });
+
+        return Object.keys(byTrn).map(function (trn) { return byTrn[trn]; })
+            .sort(function (a, b) { return b.trn - a.trn; });
+    }
+
+    /** Motivo de a compra não poder ser cancelada agora; vazio quando pode. */
+    function cancelBlock(purchase) {
+        var request = purchase.cancel.solicitacao;
+        if (request) {
+            if (request.situacao === 'aprovado') return 'Cancelamento já aprovado';
+            if (request.situacao === 'reprovado') return 'Cancelamento recusado pela organização';
+            return 'Cancelamento em análise';
+        }
+        if (purchase.transferred) return 'Tem ingresso transferido: fale com o suporte';
+        if (purchase.received) return 'Recebido por transferência: só quem comprou pode cancelar';
+
+        var hours = purchase.cancel.horas_restantes;
+        if (hours !== null && hours !== undefined && Number(hours) <= 0) return 'Prazo de cancelamento encerrado';
+
+        return purchase.cancel.pode_cancelar ? '' : 'Cancelamento não disponível';
+    }
+
+    function purchaseDetails(purchase) {
+        var parts = [];
+        if (purchase.sectors.length) parts.push(purchase.sectors.join(', '));
+        parts.push(purchase.count === 1 ? '1 ingresso' : purchase.count + ' ingressos');
+        parts.push('compra ' + String(purchase.trn).padStart(6, '0'));
+        return parts.join(' · ');
+    }
+
+    async function startCancelFlow() {
+        // Só um fluxo aberto por vez, para não sobrar formulário antigo na conversa.
+        shadow.querySelectorAll('.agente-card').forEach(function (old) { old.remove(); });
+
+        var customerId = siteCustomerId();
+        if (!customerId) {
+            showLoginCard('Para ver suas compras, entre na sua conta. Depois, volte aqui e peça o cancelamento de novo.');
+            return;
+        }
+
+        var typingEl = showTyping();
+        try {
+            var data = await siteRequest('/clientes/tickets?cliente_id=' + encodeURIComponent(customerId));
+            var rows = Array.isArray(data) ? data : (data && (data.tickets || data.data)) || [];
+            showPurchases(groupPurchases(rows));
+        } catch (err) {
+            if (err.status === 401 || err.code === 'SESSAO_EXPIRADA') {
+                showLoginCard('Sua sessão expirou. Entre na sua conta de novo para continuar.');
+            } else {
+                showError('Não foi possível carregar suas compras agora. Tente de novo em instantes.');
+            }
+        } finally {
+            typingEl.remove();
+        }
+    }
+
+    function node(tag, className, text) {
+        var el = document.createElement(tag);
+        if (className) el.className = className;
+        if (text) el.textContent = text;
+        return el;
+    }
+
+    function actionButton(label, className, onClick) {
+        var button = node('button', 'agente-btn ' + (className || ''), label);
+        button.type = 'button';
+        if (onClick) button.addEventListener('click', onClick);
+        return button;
+    }
+
+    function addCard(title) {
+        var card = node('div', 'agente-card');
+        card.appendChild(node('h3', '', title));
+        els.messages.appendChild(card);
+        return card;
+    }
+
+    function showLoginCard(text) {
+        var card = addCard('Entre na sua conta');
+        card.appendChild(node('p', '', text));
+        var link = node('a', '', 'Entrar na conta');
+        link.href = config.loginUrl;
+        card.appendChild(link);
+        scrollToBottom();
+    }
+
+    function showPurchases(purchases) {
+        var open = purchases.filter(function (p) { return !cancelBlock(p); });
+        var blocked = purchases.filter(cancelBlock);
+
+        if (!purchases.length) {
+            appendMessage('assistant', 'Não encontrei nenhuma compra na sua conta.');
+            return;
+        }
+
+        var card = addCard(open.length ? 'Qual compra você quer cancelar?' : 'Nenhuma compra pode ser cancelada agora');
+
+        open.forEach(function (purchase) {
+            var button = node('button', 'agente-purchase');
+            button.type = 'button';
+            button.appendChild(node('strong', '', purchase.name));
+            button.appendChild(node('span', '', purchaseDetails(purchase)));
+            button.addEventListener('click', function () {
+                card.remove();
+                showCancelForm(purchase, purchases);
+            });
+            card.appendChild(button);
+        });
+
+        blocked.forEach(function (purchase) {
+            var item = node('div', 'agente-purchase');
+            item.appendChild(node('strong', '', purchase.name));
+            item.appendChild(node('span', '', purchaseDetails(purchase)));
+            item.appendChild(node('span', '', cancelBlock(purchase)));
+            card.appendChild(item);
+        });
+
+        if (open.length) {
+            var actions = node('div', 'agente-actions');
+            actions.appendChild(actionButton('Não quero cancelar', '', function () {
+                card.remove();
+                appendMessage('assistant', 'Tudo bem, nada foi cancelado.');
+            }));
+            card.appendChild(actions);
+        }
+        scrollToBottom();
+    }
+
+    function showCancelForm(purchase, purchases) {
+        var card = addCard('Cancelar ' + purchase.name);
+        card.appendChild(node('p', '', purchaseDetails(purchase)));
+
+        card.appendChild(node('p', 'agente-warning',
+            (purchase.count > 1
+                ? 'O cancelamento vale para a compra inteira: os ' + purchase.count + ' ingressos deixam de valer. '
+                : 'O ingresso deixa de valer. ') +
+            'Não dá para desfazer. ' +
+            (purchase.cancel.automatico
+                ? 'O cancelamento é feito na hora.'
+                : 'O pedido passa por análise da organização.')));
+
+        var label = node('label', '', 'Motivo do cancelamento');
+        label.htmlFor = 'agente-cancel-reason';
+        var reason = node('textarea');
+        reason.id = 'agente-cancel-reason';
+        reason.rows = 2;
+        reason.maxLength = 500;
+
+        var check = node('label', 'agente-check');
+        var agree = node('input');
+        agree.type = 'checkbox';
+        check.appendChild(agree);
+        check.appendChild(node('span', '', 'Entendi que a compra inteira será cancelada.'));
+
+        var problem = node('p', 'agente-problem');
+        problem.setAttribute('role', 'alert');
+        problem.hidden = true;
+
+        var actions = node('div', 'agente-actions');
+        var back = actionButton('Voltar', '', function () {
+            card.remove();
+            showPurchases(purchases);
+        });
+        var confirm = actionButton('Confirmar cancelamento', 'danger');
+
+        function refresh() {
+            confirm.disabled = !agree.checked || !reason.value.trim();
+        }
+        reason.addEventListener('input', refresh);
+        agree.addEventListener('change', refresh);
+        refresh();
+
+        confirm.addEventListener('click', async function () {
+            // Trava antes de enviar: um clique duplo não pode gerar dois pedidos.
+            [confirm, back, reason, agree].forEach(function (el) { el.disabled = true; });
+            confirm.textContent = 'Enviando...';
+            problem.hidden = true;
+
+            try {
+                var result = await siteRequest('/clientes/cancelamentos', {
+                    method: 'POST',
+                    body: JSON.stringify({ pagamento_id: purchase.trn, motivo: reason.value.trim() }),
+                });
+                card.remove();
+                appendMessage('assistant', cancelResult(purchase, result));
+            } catch (err) {
+                if (err.status === 401 || err.code === 'SESSAO_EXPIRADA') {
+                    card.remove();
+                    showLoginCard('Sua sessão expirou e nada foi cancelado. Entre na sua conta de novo para continuar.');
+                    return;
+                }
+                if (!err.refused) {
+                    // Sem resposta clara, o pedido pode ter sido aceito: não oferecer reenvio.
+                    card.remove();
+                    appendMessage('assistant', 'Não consegui confirmar se o cancelamento foi concluído. Antes de tentar de novo, veja a situação em “Minhas compras”.');
+                    return;
+                }
+                problem.textContent = err.message;
+                problem.hidden = false;
+                confirm.textContent = 'Confirmar cancelamento';
+                [back, reason, agree].forEach(function (el) { el.disabled = false; });
+                refresh();
+                scrollToBottom();
+            }
+        });
+
+        actions.appendChild(back);
+        actions.appendChild(confirm);
+        [label, reason, check, problem, actions].forEach(function (el) { card.appendChild(el); });
+        scrollToBottom();
+        reason.focus();
+    }
+
+    /** Quem distingue concluído de pendente é o status, nunca a mensagem. */
+    function cancelResult(purchase, result) {
+        if (!result || result.status !== 'concluido') {
+            return 'Pedido de cancelamento enviado. A organização vai analisar, e você será avisado por e-mail.';
+        }
+        var refunded = result.estorno && result.estorno.houve_devolucao === true;
+        return 'Pronto, a compra de ' + purchase.name + ' foi cancelada.' +
+            (refunded ? ' O valor volta pela mesma forma de pagamento.' : '');
     }
 
     // -------------------------------------------------------------------------

@@ -44,6 +44,7 @@ class ChatController extends Controller
                 tenantSlug: $request->filled('tenant_slug')
                     ? $request->string('tenant_slug')->trim()->value()
                     : null,
+                capabilities: $request->input('capabilities') ?? [],
             );
 
             return response()->json([
