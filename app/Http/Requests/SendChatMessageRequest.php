@@ -84,11 +84,11 @@ class SendChatMessageRequest extends FormRequest
     {
         return [
             'message.required' => 'A mensagem não pode estar vazia.',
-            'message.max'      => 'A mensagem não pode ter mais de 4000 caracteres.',
-            'conversation_uuid.uuid'   => 'O identificador de conversa é inválido.',
+            'message.max' => 'A mensagem não pode ter mais de 4000 caracteres.',
+            'conversation_uuid.uuid' => 'O identificador de conversa é inválido.',
             'conversation_uuid.exists' => 'A conversa informada não foi encontrada.',
-            'tenant_slug.exists'       => 'O tenant informado não existe ou está inativo.',
-            'metadata.max'             => 'Metadados excedem o número máximo de campos permitidos.',
+            'tenant_slug.exists' => 'O tenant informado não existe ou está inativo.',
+            'metadata.max' => 'Metadados excedem o número máximo de campos permitidos.',
         ];
     }
 }

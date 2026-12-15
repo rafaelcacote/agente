@@ -185,6 +185,8 @@
             '.agente-bubble { padding: 10px 14px; border-radius: 18px; word-break: break-word; white-space: pre-wrap; }' +
             '.agente-msg.user .agente-bubble { background: ' + cfg.primaryColor + '; color: #fff; border-bottom-right-radius: 6px; }' +
             '.agente-msg.assistant .agente-bubble { background: #fff; color: #1c3348; border: 1px solid #e4ebf1; border-bottom-left-radius: 6px; box-shadow: 0 1px 2px rgba(19,63,108,.05); }' +
+            '.agente-bubble a { color: ' + cfg.primaryColor + '; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }' +
+            '.agente-bubble a:hover { text-decoration-thickness: 2px; }' +
             '.agente-meta { font-size: 10px; color: #7d8c9a; padding: 0 6px; }' +
             '.agente-typing { align-self: flex-start; display: flex; gap: 4px; padding: 12px 14px; background: #fff; border: 1px solid #e4ebf1; border-radius: 18px; border-bottom-left-radius: 6px; }' +
             '.agente-typing span { width: 6px; height: 6px; border-radius: 50%; background: #8ea0b0; animation: agente-bounce 1.2s infinite ease-in-out; }' +
@@ -387,7 +389,11 @@
 
         var bubble = document.createElement('div');
         bubble.className = 'agente-bubble';
-        bubble.textContent = content;
+        if (role === 'assistant') {
+            appendLinkedText(bubble, content);
+        } else {
+            bubble.textContent = content;
+        }
 
         var meta = document.createElement('div');
         meta.className = 'agente-meta';
@@ -397,6 +403,76 @@
         wrapper.appendChild(meta);
         els.messages.appendChild(wrapper);
         scrollToBottom();
+    }
+
+    /**
+     * Escreve o texto no elemento, transformando endereços, e-mails e telefones em links.
+     * Monta os nós um a um (sem innerHTML), para a resposta nunca virar HTML na página.
+     */
+    function appendLinkedText(target, content) {
+        var text = String(content);
+        // Ordem: [texto](url), url, e-mail, telefone com DDD.
+        // O telefone exige parênteses no DDD ou hífen, para não confundir com CPF e outros números.
+        var pattern = new RegExp(
+            '\\[([^\\]\\n]+)\\]\\((https?:\\/\\/[^\\s()]+)\\)' +
+            '|((?:https?:\\/\\/|www\\.)[^\\s<>"“”]+)' +
+            '|([a-z0-9._%+-]+@[a-z0-9-]+(?:\\.[a-z0-9-]+)+)' +
+            '|((?:\\+?55\\s?)?(?:\\(\\d{2}\\)\\s?9?\\s?\\d{4}[-.\\s]?\\d{4}|\\d{2}\\s9?\\s?\\d{4}-\\d{4})(?!\\d))',
+            'gi'
+        );
+        var last = 0;
+        var match;
+
+        while ((match = pattern.exec(text)) !== null) {
+            var label = match[0];
+            var href = null;
+
+            if (match[2]) {
+                label = match[1];
+                href = match[2];
+            } else if (match[3]) {
+                // A pontuação do fim da frase não faz parte do endereço.
+                label = match[3].replace(/[.,;:!?)\]}'’*_]+$/, '');
+                href = /^www\./i.test(label) ? 'https://' + label : label;
+                pattern.lastIndex = match.index + label.length;
+            } else if (match[4]) {
+                href = 'mailto:' + label;
+            } else if (!/\d/.test(text.charAt(match.index - 1))) {
+                href = phoneHref(label);
+            }
+
+            if (!href) continue;
+
+            target.appendChild(document.createTextNode(text.slice(last, match.index)));
+            target.appendChild(createLink(href, label));
+            last = pattern.lastIndex;
+        }
+
+        target.appendChild(document.createTextNode(text.slice(last)));
+    }
+
+    /** Celular abre a conversa no WhatsApp; telefone fixo abre a ligação. */
+    function phoneHref(phone) {
+        var digits = phone.replace(/\D/g, '');
+        if (digits.length > 11) digits = digits.replace(/^55/, '');
+
+        return digits.length === 11
+            ? 'https://wa.me/55' + digits
+            : 'tel:+55' + digits;
+    }
+
+    function createLink(href, label) {
+        var link = document.createElement('a');
+        link.href = href;
+        link.textContent = label;
+
+        // Páginas abrem em outra aba, para a pessoa não perder o chat.
+        if (/^https?:/i.test(href)) {
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+        }
+
+        return link;
     }
 
     function showTyping() {

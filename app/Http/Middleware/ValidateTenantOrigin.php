@@ -14,9 +14,7 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class ValidateTenantOrigin
 {
-    public function __construct(private TenantOriginResolver $resolver)
-    {
-    }
+    public function __construct(private TenantOriginResolver $resolver) {}
 
     public function handle(Request $request, Closure $next): Response
     {
@@ -59,7 +57,7 @@ class ValidateTenantOrigin
     {
         return response()->json([
             'success' => false,
-            'error'   => $message,
+            'error' => $message,
         ], 403);
     }
 }

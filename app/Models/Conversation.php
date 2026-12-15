@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -76,7 +77,7 @@ class Conversation extends Model
      * Usa query direta (sem o relacionamento messages()) para evitar conflito
      * entre orderBy('id') do relacionamento e orderByDesc necessário aqui.
      */
-    public function getContextMessages(int $limit): \Illuminate\Database\Eloquent\Collection
+    public function getContextMessages(int $limit): Collection
     {
         return Message::query()
             ->where('conversation_id', $this->id)
