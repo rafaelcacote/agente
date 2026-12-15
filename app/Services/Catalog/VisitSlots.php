@@ -7,6 +7,10 @@ use Illuminate\Support\Carbon;
 /**
  * Transforma a grade bruta de ingressos em turnos com situação.
  * Horário já encerrado no dia de hoje sai da lista: a permanência de cada turno é 20 minutos.
+ *
+ * O site não informa o saldo de cada horário: lotes[].quantidade é a capacidade do
+ * turno e não baixa com as reservas. Por isso ela só serve para saber se há vaga,
+ * e nunca vai para o modelo.
  */
 final class VisitSlots
 {
@@ -15,7 +19,7 @@ final class VisitSlots
     /** @var array<int, string> */
     private array $upcomingDays = [];
 
-    public const COMO = 'Liste somente os itens de horarios. Cada um tem horario e situacao: disponivel (há vaga; informe vagas), em_andamento (o turno começou e ainda há vaga; informe vagas e minutos_restantes), esgotado (sem vaga) ou nao_liberado (ainda não abriu para reserva). Comece pelos que têm vaga. Se houver, diga em seguida quais estão esgotados e quais não foram liberados. Não cite horário ausente dessa lista, nem os que já encerraram. Não descreva a visitação como um intervalo único e não use totais do dia como vagas de um turno. Não fale de preço. Se horarios vier vazio, diga que não há turno com vaga nesse período.';
+    public const COMO = 'Liste somente os itens de horarios. Cada um tem horario e situacao: disponivel (há vaga), em_andamento (o turno começou e ainda há vaga; informe minutos_restantes), esgotado (sem vaga) ou nao_liberado (ainda não abriu para reserva). Comece pelos que têm vaga. Se houver, diga em seguida quais estão esgotados e quais não foram liberados. Não cite horário ausente dessa lista, nem os que já encerraram. O site não informa quantas vagas restam em cada horário: não cite número de vagas por horário. Não descreva a visitação como um intervalo único e não use totais do dia como vagas de um turno. Não fale de preço. Se horarios vier vazio, diga que não há turno com vaga nesse período.';
 
     /** Como o modelo deve transformar o resultado de consult() em resposta ao visitante. */
     public const COMO_RESPOSTA = 'Escreva a resposta ao visitante com estes dados, no tom do atendimento. '
@@ -23,7 +27,9 @@ final class VisitSlots
         .'Se a mensagem também tiver outra dúvida (cancelamento, troca de data, regras, crianças), responda essa parte pelo prompt, na mesma mensagem. '
         .'Se a pessoa disse que você errou, reconheça em poucas palavras e responda certo. '
         .'Com até 4 turnos com vaga, cite cada horário. Com mais, resuma em faixas (por exemplo, "das 15h às 16h30 e das 18h30 às 20h30") e ofereça a lista completa. '
-        .'Cite a quantidade de vagas só quando for menor que 10 ou quando a pessoa perguntar. '
+        .'O site não informa quantas vagas restam em cada horário: diga só se há vaga, e nunca cite, calcule ou estime um número para um horário, nem repita um número dito antes nesta conversa. '
+        .'Se perguntarem quantas vagas há, diga quais horários têm vaga e que a quantidade de cada um não aparece na consulta. Não informe total do dia. Sem essa pergunta, não fale de quantidade. '
+        .'Se a pessoa vai em grupo, diga que só dá para confirmar se cabem todos no mesmo horário na hora da reserva, no site. '
         .'Esgotados e ainda não liberados: mencione em uma frase curta, só quando ajudar (por exemplo, quando a pessoa perguntou por um deles ou quando não há vaga). '
         .'turnos_em_andamento_com_vaga já começaram: diga quantos minutos restam. '
         .'Estes dados mostram só as datas abertas no site, nunca as reservas da pessoa: não conclua nada sobre o agendamento dela a partir deles (por exemplo, que não precisa cancelar). Dúvida sobre reserva já feita se responde pelo prompt ou com o contato do suporte. '
@@ -424,8 +430,8 @@ final class VisitSlots
             $time = trim((string) ($row['horario'] ?? ''));
 
             match ((string) ($row['situacao'] ?? '')) {
-                'disponivel' => $open[] = ['horario' => $time, 'vagas' => (int) ($row['vagas'] ?? 0)],
-                'em_andamento' => $running[] = ['horario' => $time, 'vagas' => (int) ($row['vagas'] ?? 0), 'minutos_restantes' => (int) ($row['minutos_restantes'] ?? 0)],
+                'disponivel' => $open[] = $time,
+                'em_andamento' => $running[] = ['horario' => $time, 'minutos_restantes' => (int) ($row['minutos_restantes'] ?? 0)],
                 'esgotado' => $soldOut[] = $time,
                 'nao_liberado' => $closed[] = $time,
                 default => null,
@@ -829,9 +835,9 @@ final class VisitSlots
             $status = (string) ($row['situacao'] ?? '');
 
             if ($status === 'disponivel') {
-                $open[] = '- '.$time.' — '.$this->spots((int) ($row['vagas'] ?? 0));
+                $open[] = '- '.$time;
             } elseif ($status === 'em_andamento') {
-                $open[] = '- '.$time.' — já começou, '.$this->minutes((int) ($row['minutos_restantes'] ?? 0)).' ('.$this->spots((int) ($row['vagas'] ?? 0)).')';
+                $open[] = '- '.$time.' — já começou, '.$this->minutes((int) ($row['minutos_restantes'] ?? 0));
             } elseif ($status === 'esgotado') {
                 $soldOut[] = $time;
             } elseif ($status === 'nao_liberado') {
@@ -915,11 +921,6 @@ final class VisitSlots
         return $timestamp === false ? $short : $weekdays[(int) date('w', $timestamp)].", {$short}";
     }
 
-    private function spots(int $spots): string
-    {
-        return $spots === 1 ? '1 vaga' : $spots.' vagas';
-    }
-
     private function minutes(int $minutes): string
     {
         return $minutes === 1 ? 'falta 1 minuto' : 'faltam '.$minutes.' minutos';
@@ -945,16 +946,15 @@ final class VisitSlots
 
             $nome = trim((string) ($sector['nome'] ?? ''));
             $clock = $this->clock($nome);
-            $status = $this->status($sector);
+            $situacao = $this->status($sector);
 
             if ($clock === null) {
-                if ($status['situacao'] === 'disponivel') {
+                if ($situacao === 'disponivel') {
                     $outros[] = [
                         'nome' => $nome,
                         'situacao' => 'disponivel',
-                        'vagas' => $status['vagas'],
                     ];
-                    $kept[] = $this->withoutPrices($this->labeled($sector, $status, null));
+                    $kept[] = $this->withoutPricesAndCapacity($this->labeled($sector, $situacao, null));
                 }
 
                 continue;
@@ -968,24 +968,18 @@ final class VisitSlots
 
             $row = [
                 'horario' => $nome,
-                'situacao' => $status['situacao'],
+                'situacao' => $situacao,
             ];
             $minutos = null;
 
-            if ($dropPast && $status['situacao'] === 'disponivel' && $this->inProgress($now, $clock)) {
+            if ($dropPast && $situacao === 'disponivel' && $this->inProgress($now, $clock)) {
                 $row['situacao'] = 'em_andamento';
                 $minutos = $this->remainingMinutes($now, $clock);
                 $row['minutos_restantes'] = $minutos;
-                $row['vagas'] = $status['vagas'];
-            } elseif ($status['situacao'] === 'disponivel') {
-                $row['vagas'] = $status['vagas'];
             }
 
             $rows[] = ['sort' => $clock[0] * 60 + $clock[1], 'row' => $row];
-            $kept[] = $this->withoutPrices($this->labeled($sector, [
-                'situacao' => $row['situacao'],
-                'vagas' => $status['vagas'],
-            ], $minutos));
+            $kept[] = $this->withoutPricesAndCapacity($this->labeled($sector, $row['situacao'], $minutos));
         }
 
         usort($rows, fn (array $left, array $right): int => $left['sort'] <=> $right['sort']);
@@ -1000,16 +994,14 @@ final class VisitSlots
 
     /**
      * @param  array<string, mixed>  $sector
-     * @param  array{situacao: string, vagas: int}  $status
      * @return array<string, mixed>
      */
-    private function labeled(array $sector, array $status, ?int $minutos): array
+    private function labeled(array $sector, string $situacao, ?int $minutos): array
     {
-        $sector['situacao'] = $status['situacao'];
+        $sector['situacao'] = $situacao;
 
-        if ($status['situacao'] === 'disponivel' || $status['situacao'] === 'em_andamento') {
+        if ($situacao === 'disponivel' || $situacao === 'em_andamento') {
             unset($sector['mensagem']);
-            $sector['vagas'] = $status['vagas'];
         }
 
         if ($minutos !== null) {
@@ -1041,16 +1033,16 @@ final class VisitSlots
     /** @param  array<mixed>  $node
      * @return array<mixed>
      */
-    private function withoutPrices(array $node): array
+    private function withoutPricesAndCapacity(array $node): array
     {
         $clean = [];
 
         foreach ($node as $key => $value) {
-            if (is_string($key) && preg_match('/^(valor(_\w+)?|preco|preço|taxas)$/iu', $key) === 1) {
+            if (is_string($key) && preg_match('/^(valor(_\w+)?|preco|preço|taxas|quantidade)$/iu', $key) === 1) {
                 continue;
             }
 
-            $clean[$key] = is_array($value) ? $this->withoutPrices($value) : $value;
+            $clean[$key] = is_array($value) ? $this->withoutPricesAndCapacity($value) : $value;
         }
 
         return $clean;
@@ -1058,11 +1050,10 @@ final class VisitSlots
 
     /**
      * @param  array<string, mixed>  $sector
-     * @return array{situacao: string, vagas: int}
      */
-    private function status(array $sector): array
+    private function status(array $sector): string
     {
-        $vagas = 0;
+        $capacidade = 0;
         $ingressos = $sector['ingressos'] ?? [];
 
         if (! is_array($ingressos)) {
@@ -1085,21 +1076,21 @@ final class VisitSlots
                     continue;
                 }
 
-                $vagas += max(0, (int) ($lote['quantidade'] ?? 0));
+                $capacidade += max(0, (int) ($lote['quantidade'] ?? 0));
             }
         }
 
-        if ($vagas > 0) {
-            return ['situacao' => 'disponivel', 'vagas' => $vagas];
+        if ($capacidade > 0) {
+            return 'disponivel';
         }
 
         $mensagem = trim((string) ($sector['mensagem'] ?? ''));
 
         if ($mensagem !== '' || $ingressos !== []) {
-            return ['situacao' => 'esgotado', 'vagas' => 0];
+            return 'esgotado';
         }
 
-        return ['situacao' => 'nao_liberado', 'vagas' => 0];
+        return 'nao_liberado';
     }
 
     /** @param  array<mixed>  $payload */
