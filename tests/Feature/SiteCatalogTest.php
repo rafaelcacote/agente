@@ -210,7 +210,7 @@ class SiteCatalogTest extends TestCase
         Http::assertNotSent(fn ($request) => $request->url() === $this->site.'/api/events/117/tickets');
     }
 
-    public function test_the_model_never_gets_a_number_of_places(): void
+    public function test_without_remaining_stock_the_model_gets_no_number_of_places(): void
     {
         $this->at('2026-12-15 17:40:00');
         $chatCalls = 0;
@@ -232,7 +232,39 @@ class SiteCatalogTest extends TestCase
             $this->assertStringNotContainsString($number, $days);
         }
 
-        $this->assertStringContainsString('nunca cite, calcule ou estime um número', $this->toolData['como_responder']);
+        $this->assertArrayNotHasKey('vagas_por_horario', $this->toolData['datas'][0]);
+        $this->assertStringContainsString('nunca calcule nem estime', $this->toolData['como_responder']);
+    }
+
+    public function test_the_model_gets_the_places_left_of_each_open_slot(): void
+    {
+        $this->at('2026-12-15 17:40:00');
+        $chatCalls = 0;
+        $open = $this->sector('15:00', null, 35);
+        $open['ingressos'][0]['lotes'][0]['quantidade_restante'] = 27;
+
+        $this->fakeSite(
+            ['periodo' => 'amanha'],
+            [$this->event(124, '2026-12-16', 'Amanhã') + ['estatisticas' => ['capacidade_total' => 385, 'vendidos_total' => 237]]],
+            [124 => [
+                $open + ['quantidade_restante' => 27],
+                $this->sector('17:00', 'Setor esgotado', 0),
+                $this->sector('17:30', null, 0) + ['quantidade_restante' => 31],
+                $this->sector('Fetec', null, 0) + ['quantidade_restante' => 300],
+            ]],
+            $chatCalls,
+        );
+
+        $this->ask('quantas vagas tem amanhã?');
+
+        $day = $this->toolData['datas'][0];
+        $this->assertSame(['15:00'], $day['turnos_com_vaga']);
+        $this->assertSame(['15:00' => 27], $day['vagas_por_horario']);
+        $this->assertSame(['17:30'], $day['turnos_ainda_nao_liberados']);
+
+        foreach (['31', '300', '35', '385', '237', '148'] as $number) {
+            $this->assertStringNotContainsString($number, (string) json_encode($this->toolData['datas']));
+        }
     }
 
     public function test_sunday_is_resolved_on_the_server_even_when_the_model_picks_saturday(): void

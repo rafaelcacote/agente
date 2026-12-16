@@ -35,7 +35,57 @@ class VisitSlotsTest extends TestCase
 
         $this->assertStringContainsString('"quantidade":35', str_replace(' ', '', $this->tickets()));
         $this->assertStringNotContainsString('35', (string) json_encode([$result['data'], $result['horarios']]));
-        $this->assertStringContainsString('não cite número de vagas por horário', $result['como_responder_horarios']);
+        $this->assertStringContainsString('Só cite número de vagas que esteja em vagas daquele horário', $result['como_responder_horarios']);
+    }
+
+    public function test_places_left_come_from_the_remaining_stock(): void
+    {
+        $lot = fn (int $left): array => [['mostrar_esgotado' => 0, 'quantidade_restante' => $left, 'lotes' => [
+            ['quantidade' => 35, 'vendidos' => 35 - $left, 'quantidade_restante' => $left, 'ativo' => 1],
+        ]]];
+        $json = (string) json_encode(['data' => [
+            ['nome' => '15:00', 'quantidade_restante' => 16, 'ingressos' => $lot(16)],
+            ['nome' => '15:30', 'quantidade_restante' => 0, 'ingressos' => $lot(0)],
+            ['nome' => '16:00', 'mensagem' => 'Setor esgotado', 'ingressos' => []],
+            ['nome' => '17:30', 'quantidade_restante' => 31, 'ingressos' => []],
+            ['nome' => '19:30', 'quantidade_restante' => 1, 'ingressos' => $lot(1)],
+            ['nome' => 'Fetec', 'quantidade_restante' => 300, 'ingressos' => []],
+        ]]);
+        $now = Carbon::parse('2026-12-16 15:05:00', 'America/Manaus');
+
+        $annotated = (new VisitSlots)->annotate($json, $now, true);
+        $result = json_decode($annotated, true);
+        $reply = (string) (new VisitSlots)->reply($annotated);
+
+        $this->assertSame([
+            ['horario' => '15:00', 'situacao' => 'em_andamento', 'vagas' => 16, 'minutos_restantes' => 15],
+            ['horario' => '15:30', 'situacao' => 'esgotado'],
+            ['horario' => '16:00', 'situacao' => 'esgotado'],
+            ['horario' => '17:30', 'situacao' => 'nao_liberado'],
+            ['horario' => '19:30', 'situacao' => 'disponivel', 'vagas' => 1],
+        ], $result['horarios']);
+
+        // Saldo de horário não liberado, de setor que não é visita e a capacidade ficam de fora.
+        foreach (['31', '300', '35', 'vendidos'] as $hidden) {
+            $this->assertStringNotContainsString($hidden, (string) json_encode($result['data']));
+        }
+
+        $this->assertStringContainsString('- 15:00 — 16 vagas, já começou, faltam 15 minutos', $reply);
+        $this->assertStringContainsString("\n- 19:30 — 1 vaga\n", $reply);
+    }
+
+    public function test_a_lot_without_remaining_stock_leaves_the_number_unknown(): void
+    {
+        $json = (string) json_encode(['data' => [
+            ['nome' => '15:00', 'ingressos' => [['lotes' => [
+                ['quantidade' => 35, 'quantidade_restante' => 4, 'ativo' => 1],
+                ['quantidade' => 35, 'ativo' => 1],
+            ]]]],
+        ]]);
+        $now = Carbon::parse('2026-12-16 10:00:00', 'America/Manaus');
+        $result = json_decode((new VisitSlots)->annotate($json, $now, true), true);
+
+        $this->assertSame([['horario' => '15:00', 'situacao' => 'disponivel']], $result['horarios']);
     }
 
     public function test_a_slot_still_inside_its_twenty_minutes_stays_in_progress(): void
