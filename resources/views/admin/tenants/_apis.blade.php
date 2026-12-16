@@ -52,7 +52,8 @@
     <div class="api-head">
         <div>
             <label>APIs deste tenant</label>
-            <div class="hint">Cada consulta deste tenant aparece na lista. O caminho é relativo à URL acima, como <code>/api/events</code> ou <code>/api/agent/agenda/{id}</code>. Com a lista vazia, este tenant não consulta nada.</div>
+            <div class="hint">Cada consulta deste tenant aparece na lista. O caminho é relativo à URL acima, como <code>/api/events</code> ou <code>/api/agent/agenda/{id}</code>. Com a lista vazia, este tenant não consulta nada. A descrição é o que diz ao agente quando usar cada consulta: escreva o que ela devolve e para quais perguntas serve.</div>
+            <div class="hint">Nomes com regra própria: <code>listar_eventos</code> com <code>ingressos_evento</code> liga a consulta de turnos e vagas; nome ou caminho com <code>agenda</code>, <code>compromisso</code>, <code>vistoria</code>, <code>pericia</code> ou <code>audiencia</code> liga as regras de compromissos do dia.</div>
         </div>
         <button type="button" class="btn btn-primary btn-sm" id="add-catalog-api">Adicionar API</button>
     </div>
