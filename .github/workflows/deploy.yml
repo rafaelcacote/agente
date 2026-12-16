@@ -21,7 +21,28 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # Baixa a imagem do BuildKit do Docker Hub, que às vezes recusa: tenta até 3 vezes.
       - name: Set up Docker Buildx
+        id: buildx1
+        continue-on-error: true
+        uses: docker/setup-buildx-action@v3
+
+      - name: Wait before retrying Buildx
+        if: steps.buildx1.outcome == 'failure'
+        run: sleep 20
+
+      - name: Set up Docker Buildx (2nd attempt)
+        id: buildx2
+        if: steps.buildx1.outcome == 'failure'
+        continue-on-error: true
+        uses: docker/setup-buildx-action@v3
+
+      - name: Wait before the last Buildx attempt
+        if: steps.buildx2.outcome == 'failure'
+        run: sleep 60
+
+      - name: Set up Docker Buildx (3rd attempt)
+        if: steps.buildx2.outcome == 'failure'
         uses: docker/setup-buildx-action@v3
 
       - name: Login to GHCR
@@ -64,7 +85,15 @@ jobs:
       - name: Trust server host
         run: |
           mkdir -p ~/.ssh
-          ssh-keyscan -H "${{ secrets.SSH_HOST }}" >> ~/.ssh/known_hosts
+          for i in 1 2 3 4 5; do
+            if keys="$(ssh-keyscan -T 10 -H "${{ secrets.SSH_HOST }}")" && [ -n "$keys" ]; then
+              echo "$keys" >> ~/.ssh/known_hosts
+              exit 0
+            fi
+            echo "ssh-keyscan failed (attempt $i)" >&2
+            sleep 10
+          done
+          exit 1
 
       - name: Deploy container
         env:
