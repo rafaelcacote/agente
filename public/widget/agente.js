@@ -347,6 +347,8 @@
                     source: 'widget',
                     // Diz ao servidor que este site abre o cancelamento dentro do chat.
                     capabilities: config.cancelEnabled ? ['cancelar_compra'] : undefined,
+                    // Só sim ou não, para o agente pedir o login antes de falar da lista de compras.
+                    customer_logged_in: config.cancelEnabled ? siteCustomerId() !== null : undefined,
                 }),
             });
 

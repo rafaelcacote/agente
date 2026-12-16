@@ -79,6 +79,9 @@ class SendChatMessageRequest extends FormRequest
             'capabilities' => ['nullable', 'array', 'max:10'],
             'capabilities.*' => ['string', 'max:50'],
 
+            // Informado pelo navegador: só muda o texto da resposta, não autoriza nada.
+            'customer_logged_in' => ['nullable', 'boolean'],
+
             'metadata' => ['nullable', 'array', "max:{$maxKeys}"],
             'metadata.*' => ['nullable', 'string', "max:{$maxLength}"],
         ];

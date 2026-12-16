@@ -48,6 +48,7 @@ class ChatService
      * @param  string|null  $userAgent  User-agent do cliente
      * @param  string|null  $tenantSlug  Slug da empresa (omitir na continuação da mesma conversa)
      * @param  array<int, string>  $capabilities  Ações que o widget sabe abrir no navegador
+     * @param  bool|null  $customerLoggedIn  Se a pessoa está logada no site; null quando o widget não informa
      * @return array{conversation_uuid: string, tenant_slug: string|null, action: string|null, message: array, reply: array}
      *
      * @throws RuntimeException
@@ -61,9 +62,10 @@ class ChatService
         ?string $userAgent = null,
         ?string $tenantSlug = null,
         array $capabilities = [],
+        ?bool $customerLoggedIn = null,
     ): array {
         return DB::transaction(function () use (
-            $userMessage, $conversationUuid, $source, $metadata, $ipAddress, $userAgent, $tenantSlug, $capabilities
+            $userMessage, $conversationUuid, $source, $metadata, $ipAddress, $userAgent, $tenantSlug, $capabilities, $customerLoggedIn
         ) {
             $conversation = $this->resolveConversation(
                 $conversationUuid, $tenantSlug, $source, $metadata, $ipAddress, $userAgent
@@ -88,6 +90,7 @@ class ChatService
                     $conversation,
                     $openAIMessages,
                     in_array(CancelPurchaseAction::NAME, $capabilities, true),
+                    $customerLoggedIn,
                 );
             } catch (Throwable $e) {
                 Log::error('[Chat] Falha ao chamar OpenAI', [
@@ -218,7 +221,7 @@ class ChatService
         }
     }
 
-    private function completeWithTools(Conversation $conversation, array $messages, bool $canCancel = false): array
+    private function completeWithTools(Conversation $conversation, array $messages, bool $canCancel = false, ?bool $loggedIn = null): array
     {
         $tenant = $conversation->tenant;
         $baseUrl = $tenant?->catalogBaseUrl();
@@ -313,7 +316,7 @@ class ChatService
                     $messages[] = [
                         'role' => 'tool',
                         'tool_call_id' => (string) ($call['id'] ?? ''),
-                        'content' => CancelPurchaseAction::result(),
+                        'content' => CancelPurchaseAction::result($loggedIn),
                     ];
 
                     continue;
@@ -361,7 +364,7 @@ class ChatService
         if ($content === '' && $scheduleFallback !== null) {
             $content = $scheduleFallback;
         } elseif ($content === '' && $action !== null) {
-            $content = CancelPurchaseAction::FALLBACK;
+            $content = CancelPurchaseAction::fallback($loggedIn);
         } elseif ($content === '') {
             $content = 'Não consegui consultar os dados do site agora.';
         } elseif ($scheduleFallback === null && $askedToday && ! $sawToday && ($sawOtherDay || $sawEmpty)) {

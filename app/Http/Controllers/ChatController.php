@@ -45,6 +45,9 @@ class ChatController extends Controller
                     ? $request->string('tenant_slug')->trim()->value()
                     : null,
                 capabilities: $request->input('capabilities') ?? [],
+                customerLoggedIn: $request->filled('customer_logged_in')
+                    ? $request->boolean('customer_logged_in')
+                    : null,
             );
 
             return response()->json([
