@@ -96,7 +96,7 @@ Adicione uma linha no HTML do site do cliente:
 - A `conversation_uuid` é salva em `localStorage` por tenant — ao recarregar a página, a conversa é retomada.
 - Botão **↺** no header do chat inicia uma nova conversa.
 - O campo `source` enviado à API é `widget`.
-- Cancelamento pelo chat (opcional): com `data-cancelamento="true"` na tag, o pedido de cancelamento abre no chat a lista de compras do visitante. O navegador chama a API do próprio site (`data-site-api`, padrão `/api`) com a sessão dele; o servidor do agente não vê as compras e não cancela nada, só devolve `action: "cancelar_compra"`. `data-login-url` (padrão `/entrar`) é a página de login. O widget precisa estar na mesma origem do site.
+- Cancelamento pelo chat (opcional): com `data-cancelamento="true"` na tag, o pedido de cancelamento abre no chat a lista de compras do visitante. O navegador chama a API do próprio site (`data-site-api`, padrão `/api`) com a sessão dele; o servidor do agente não vê as compras e não cancela nada, só devolve `action: "cancelar_compra"`. O widget informa apenas se há login (`customer_logged_in`), para o agente pedir que a pessoa entre na conta antes de falar da lista de compras. `data-login-url` (padrão `/entrar`) é a página de login. O widget precisa estar na mesma origem do site.
 - Nas respostas do assistente, endereços, e-mails e telefones com DDD viram links: site abre em outra aba, celular abre o WhatsApp (`wa.me`), telefone fixo abre a ligação.
 
 ### Páginas de demonstração

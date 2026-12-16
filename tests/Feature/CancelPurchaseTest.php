@@ -48,6 +48,36 @@ class CancelPurchaseTest extends TestCase
         $this->assertSame(1, Message::where('role', 'assistant')->count());
     }
 
+    public function test_a_logged_out_person_is_told_to_log_in_first(): void
+    {
+        $this->fakeModel([
+            ['tool' => CancelPurchaseAction::TOOL],
+            ['content' => ''],
+        ]);
+
+        $this->ask('como cancelo meu ingresso?', ['cancelar_compra'], loggedIn: false)
+            ->assertOk()
+            ->assertJsonPath('data.action', 'cancelar_compra')
+            ->assertJsonPath('data.reply.content', CancelPurchaseAction::FALLBACK_LOGIN);
+
+        $this->assertSame(CancelPurchaseAction::result(false), last($this->requests[1]['messages'])['content']);
+    }
+
+    public function test_a_logged_in_person_is_told_to_choose_the_purchase(): void
+    {
+        $this->fakeModel([
+            ['tool' => CancelPurchaseAction::TOOL],
+            ['content' => 'Escolha a compra logo abaixo.'],
+        ]);
+
+        $this->ask('como cancelo meu ingresso?', ['cancelar_compra'], loggedIn: true)
+            ->assertOk()
+            ->assertJsonPath('data.action', 'cancelar_compra');
+
+        $this->assertSame(CancelPurchaseAction::result(true), last($this->requests[1]['messages'])['content']);
+        $this->assertNotSame(CancelPurchaseAction::result(false), CancelPurchaseAction::result(true));
+    }
+
     public function test_other_questions_do_not_open_the_cancellation(): void
     {
         $this->fakeModel([['content' => 'Sim, a entrada é gratuita.']]);
@@ -110,7 +140,7 @@ class CancelPurchaseTest extends TestCase
      * @param  array<int, mixed>|null  $capabilities
      * @param  array<string, mixed>  $settings
      */
-    private function ask(string $message, ?array $capabilities = null, array $settings = []): TestResponse
+    private function ask(string $message, ?array $capabilities = null, array $settings = [], ?bool $loggedIn = null): TestResponse
     {
         Tenant::create([
             'name' => 'Site', 'slug' => 'site', 'is_active' => true,
@@ -121,7 +151,8 @@ class CancelPurchaseTest extends TestCase
             'message' => $message,
             'tenant_slug' => 'site',
             'capabilities' => $capabilities,
-        ]));
+            'customer_logged_in' => $loggedIn,
+        ], fn ($value) => $value !== null));
     }
 
     /** @param  array<int, array{content?: string, tool?: string}>  $replies */
