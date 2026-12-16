@@ -33,7 +33,7 @@ Os testes rodam em SQLite em memória, com as variáveis de ambiente definidas n
 **Tools de catálogo** (`app/Services/Catalog/`): quando o tenant tem `catalog_base_url` + `catalog_apis`, cada API configurada vira uma function tool da OpenAI.
 - `TenantCatalogRunner` monta as definições das tools a partir dos placeholders do path e dos query params, e executa o GET no site do tenant.
 - `VisitSchedule`: quando o tenant expõe `listar_eventos` + `ingressos_evento`, substitui essas tools (e `detalhe_evento`) por uma única, `consultar_eventos_e_horarios`, que junta os dados de eventos e ingressos no servidor.
-- `VisitSlots` transforma as grades brutas de ingressos em turnos com status (`disponivel`, `em_andamento`, `esgotado`, `nao_liberado`). Descarta turnos que já passaram, considerando permanência de 20 minutos por turno.
+- `VisitSlots` transforma as grades brutas de ingressos em turnos com status (`disponivel`, `em_andamento`, `esgotado`). Descarta os horários não liberados, que o site não mostra, e os turnos que já passaram, considerando permanência de 20 minutos por turno.
 - `SameDayRecords` trata perguntas sobre "hoje", já que o modelo não sabe a data atual. O fuso é `openai.timezone`, por padrão America/Manaus.
 
 `completeWithTools` faz até 4 chamadas à OpenAI: as 3 primeiras oferecem as tools e a 4ª vai sem tools, o que força uma resposta final em texto. O `tool_choice` é forçado quando o usuário pede dados ao vivo ou quando o modelo se recusa a consultar. A maior parte do trabalho recente está nessa área. O comportamento do modelo é guiado por textos longos de instrução em pt-BR nessas classes (`instructions()`, `VisitSlots::COMO`): mudar a redação ali muda o comportamento.
