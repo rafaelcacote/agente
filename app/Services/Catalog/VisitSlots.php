@@ -11,7 +11,10 @@ use Illuminate\Support\Carbon;
  * O saldo de cada horário vem de quantidade_restante. lotes[].quantidade é a capacidade
  * do turno e não baixa com as reservas: só serve para saber se há vaga quando o saldo
  * não vem, e nunca vai para o modelo. O saldo só é informado em turno com ingresso à
- * venda: a API também traz saldo em horário não liberado e em setor que não é visita.
+ * venda: a API também traz saldo em setor que não é visita.
+ *
+ * Horário não liberado (sem mensagem e sem ingressos) sai da lista: o site não o mostra
+ * ao visitante, então o agente também não fala dele.
  */
 final class VisitSlots
 {
@@ -20,7 +23,7 @@ final class VisitSlots
     /** @var array<int, string> */
     private array $upcomingDays = [];
 
-    public const COMO = 'Liste somente os itens de horarios. Cada um tem horario e situacao: disponivel (há vaga; vagas é o saldo do horário, quando vier), em_andamento (o turno começou e ainda há vaga; informe minutos_restantes), esgotado (sem vaga) ou nao_liberado (ainda não abriu para reserva). Comece pelos que têm vaga. Se houver, diga em seguida quais estão esgotados e quais não foram liberados. Não cite horário ausente dessa lista, nem os que já encerraram. Só cite número de vagas que esteja em vagas daquele horário; sem esse campo, diga só que há vaga. Não some as vagas dos horários. Não descreva a visitação como um intervalo único e não use totais do dia como vagas de um turno. Não fale de preço. Se horarios vier vazio, diga que não há turno com vaga nesse período.';
+    public const COMO = 'Liste somente os itens de horarios. Cada um tem horario e situacao: disponivel (há vaga; vagas é o saldo do horário, quando vier), em_andamento (o turno começou e ainda há vaga; informe minutos_restantes) ou esgotado (sem vaga). Comece pelos que têm vaga. Se houver, diga em seguida quais estão esgotados. Não cite horário ausente dessa lista, nem os que já encerraram. Só cite número de vagas que esteja em vagas daquele horário; sem esse campo, diga só que há vaga. Não some as vagas dos horários. Não descreva a visitação como um intervalo único e não use totais do dia como vagas de um turno. Não fale de preço. Se horarios vier vazio, diga que não há turno com vaga nesse período.';
 
     /** Como o modelo deve transformar o resultado de consult() em resposta ao visitante. */
     public const COMO_RESPOSTA = 'Escreva a resposta ao visitante com estes dados, no tom do atendimento. '
@@ -32,12 +35,12 @@ final class VisitSlots
         .'Use só os números desta consulta, nunca um número dito antes nesta conversa. Não some os horários nem informe total do dia. '
         .'Turno com vaga que não esteja em vagas_por_horario: diga só que há vaga e que a quantidade não aparece na consulta; nunca calcule nem estime. '
         .'Se a pessoa vai em grupo e disse quantas pessoas são, indique os horários com vagas suficientes e avise que o número muda conforme as reservas. '
-        .'Esgotados e ainda não liberados: mencione em uma frase curta, só quando ajudar (por exemplo, quando a pessoa perguntou por um deles ou quando não há vaga). '
+        .'Esgotados: mencione em uma frase curta, só quando ajudar (por exemplo, quando a pessoa perguntou por um deles ou quando não há vaga). '
         .'turnos_em_andamento_com_vaga já começaram: diga quantos minutos restam. '
         .'Estes dados mostram só as datas abertas no site, nunca as reservas da pessoa: não conclua nada sobre o agendamento dela a partir deles (por exemplo, que não precisa cancelar). Dúvida sobre reserva já feita se responde pelo prompt ou com o contato do suporte. '
         .'situacao_de_hoje aparece quando a pessoa pediu os próximos dias: se não houver datas, ou se hoje ainda tiver vaga, mencione hoje em uma frase. '
-        .'Se um dia pedido estiver em datas_pedidas_sem_visitacao, diga que ainda não há visitação aberta nele e ofereça as outras_datas_com_visitacao. Se não houver outras, diga que os ingressos são liberados toda semana no site. '
-        .'turnos_ainda_nao_liberados ainda não abriram para reserva: não invente quando abrem. '
+        .'Se um dia pedido estiver em datas_pedidas_sem_visitacao, diga que ainda não há visitação aberta nele e ofereça as outras_datas_com_visitacao. Se o prompt disser quando as vagas desse dia da semana costumam ser liberadas, informe na mesma resposta, como previsão e não como garantia. Se não houver outras datas nem essa previsão, diga que os ingressos são liberados toda semana no site. '
+        .'Fale só dos turnos que estão nestes dados, mesmo que outro horário tenha sido citado antes nesta conversa, e nunca comente por conta própria que algum turno não foi liberado. Se a pessoa perguntar por um horário que não está aqui, diga só que ele não está entre os horários abertos para reserva. '
         .'Use link_reserva só quando houver vaga e a pessoa puder reservar, e não repita o link se ele já foi enviado nesta conversa. '
         .'Não cite horário, vaga ou data que não esteja nestes dados. Não fale de preço. Texto simples, sem negrito nem títulos.';
 
@@ -120,6 +123,10 @@ final class VisitSlots
             }
 
             $events[$index]['horarios'] = $summary['horarios'];
+
+            if ($summary['horarios'] === []) {
+                $events[$index]['horarios_aviso'] = 'Nenhum horário aberto para reserva nesta data.';
+            }
 
             if ($summary['encerrados'] > 0) {
                 $events[$index]['horarios_encerrados_omitidos'] = $summary['encerrados'];
@@ -422,7 +429,6 @@ final class VisitSlots
         $open = [];
         $running = [];
         $soldOut = [];
-        $closed = [];
         $places = [];
 
         foreach (is_array($event['horarios'] ?? null) ? $event['horarios'] : [] as $row) {
@@ -440,7 +446,6 @@ final class VisitSlots
                 'disponivel' => $open[] = $time,
                 'em_andamento' => $running[] = ['horario' => $time, 'minutos_restantes' => (int) ($row['minutos_restantes'] ?? 0)],
                 'esgotado' => $soldOut[] = $time,
-                'nao_liberado' => $closed[] = $time,
                 default => null,
             };
         }
@@ -456,7 +461,6 @@ final class VisitSlots
         }
 
         $facts['turnos_esgotados'] = $soldOut;
-        $facts['turnos_ainda_nao_liberados'] = $closed;
 
         if ((int) ($event['horarios_encerrados_omitidos'] ?? 0) > 0) {
             $facts['turnos_que_ja_encerraram_hoje'] = (int) $event['horarios_encerrados_omitidos'];
@@ -591,11 +595,6 @@ final class VisitSlots
 
         foreach ($events as $event) {
             $summary = $this->daySummary($event, $today);
-
-            if ($summary === null) {
-                continue;
-            }
-
             $lines[] = $summary['text'];
             $anyOpen = $anyOpen || $summary['open'];
         }
@@ -611,9 +610,9 @@ final class VisitSlots
 
     /**
      * @param  array<string, mixed>  $event
-     * @return array{text: string, open: bool}|null
+     * @return array{text: string, open: bool}
      */
-    private function daySummary(array $event, ?string $today): ?array
+    private function daySummary(array $event, ?string $today): array
     {
         $label = '- '.ucfirst($this->shortWhen($this->eventDay($event), $today)).': ';
 
@@ -623,7 +622,6 @@ final class VisitSlots
 
         $open = [];
         $soldOut = 0;
-        $closed = 0;
 
         foreach (is_array($event['horarios'] ?? null) ? $event['horarios'] : [] as $row) {
             if (! is_array($row)) {
@@ -636,8 +634,6 @@ final class VisitSlots
                 $open[] = (string) ($row['horario'] ?? '');
             } elseif ($status === 'esgotado') {
                 $soldOut++;
-            } elseif ($status === 'nao_liberado') {
-                $closed++;
             }
         }
 
@@ -655,11 +651,7 @@ final class VisitSlots
             return ['text' => $label.'esgotado', 'open' => false];
         }
 
-        if ($closed > 0) {
-            return ['text' => $label.'ainda não liberado para reserva', 'open' => false];
-        }
-
-        return null;
+        return ['text' => $label.'sem horário aberto para reserva', 'open' => false];
     }
 
     /** @param  array<string, mixed>  $event */
@@ -762,7 +754,7 @@ final class VisitSlots
     /** @param  array<string, mixed>|null  $event */
     private function todayNote(?array $event, string $today): ?string
     {
-        if ($event === null) {
+        if ($event === null || ($event['horarios'] ?? []) === []) {
             return null;
         }
 
@@ -830,7 +822,6 @@ final class VisitSlots
         $when = $this->when($day, $today);
         $open = [];
         $soldOut = [];
-        $closed = [];
 
         foreach ($horarios as $row) {
             if (! is_array($row)) {
@@ -851,29 +842,19 @@ final class VisitSlots
                 $open[] = '- '.$time.' — '.(isset($row['vagas']) ? $this->places((int) $row['vagas']).', ' : '').'já começou, '.$this->minutes((int) ($row['minutos_restantes'] ?? 0));
             } elseif ($status === 'esgotado') {
                 $soldOut[] = $time;
-            } elseif ($status === 'nao_liberado') {
-                $closed[] = $time;
             }
         }
 
-        if ($open === [] && $soldOut === [] && $closed === []) {
+        if ($open === [] && $soldOut === []) {
             $text = $encerrados > 0
                 ? "Os horários de {$when} já encerraram."
-                : "Não encontrei horários de visitação para {$when}.";
+                : "Não há horário aberto para reserva para {$when}.";
 
             return ['text' => $text, 'open' => false];
         }
 
         if ($open === []) {
-            $lines = ["Poxa, não há mais vagas para {$when} 😕"];
-
-            if ($closed === []) {
-                $lines[] = 'Todos os horários já foram reservados.';
-            } else {
-                $lines[] = 'Os horários abertos para reserva já estão esgotados, e '.$this->closedPhrase($closed).'.';
-            }
-
-            return ['text' => implode("\n", $lines), 'open' => false];
+            return ['text' => "Poxa, não há mais vagas para {$when} 😕\nTodos os horários já foram reservados.", 'open' => false];
         }
 
         $lines = ["Boa notícia: ainda há vagas para {$when}! 🎉"];
@@ -885,21 +866,7 @@ final class VisitSlots
                 : 'Já esgotados: '.$this->joinTimes($soldOut).'.';
         }
 
-        if ($closed !== []) {
-            $lines[] = ucfirst($this->closedPhrase($closed)).'.';
-        }
-
         return ['text' => implode("\n", $lines), 'open' => true];
-    }
-
-    /** @param  array<int, string>  $closed */
-    private function closedPhrase(array $closed): string
-    {
-        $times = $this->joinTimes($closed);
-
-        return count($closed) === 1
-            ? "o horário das {$times} ainda não foi liberado para reserva"
-            : "os horários das {$times} ainda não foram liberados para reserva";
     }
 
     /** @param  array<int, string>  $times */
@@ -979,6 +946,10 @@ final class VisitSlots
             if ($dropPast && $this->ended($now, $clock)) {
                 $encerrados++;
 
+                continue;
+            }
+
+            if ($situacao === 'nao_liberado') {
                 continue;
             }
 

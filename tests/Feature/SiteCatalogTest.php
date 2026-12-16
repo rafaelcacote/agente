@@ -202,7 +202,7 @@ class SiteCatalogTest extends TestCase
         $this->assertSame('hoje (05/12)', $day['dia']);
         $this->assertSame(['18:30'], $day['turnos_com_vaga']);
         $this->assertSame(['17:00'], $day['turnos_esgotados']);
-        $this->assertSame(['17:30'], $day['turnos_ainda_nao_liberados']);
+        $this->assertStringNotContainsString('17:30', (string) json_encode($this->toolData));
         $this->assertSame(2, $day['turnos_que_ja_encerraram_hoje']);
         $this->assertSame($this->site, $this->toolData['link_reserva']);
         $this->assertStringContainsString('Responda primeiro exatamente o que a pessoa perguntou', $this->toolData['como_responder']);
@@ -260,7 +260,7 @@ class SiteCatalogTest extends TestCase
         $day = $this->toolData['datas'][0];
         $this->assertSame(['15:00'], $day['turnos_com_vaga']);
         $this->assertSame(['15:00' => 27], $day['vagas_por_horario']);
-        $this->assertSame(['17:30'], $day['turnos_ainda_nao_liberados']);
+        $this->assertStringNotContainsString('17:30', (string) json_encode($this->toolData));
 
         foreach (['31', '300', '35', '385', '237', '148'] as $number) {
             $this->assertStringNotContainsString($number, (string) json_encode($this->toolData['datas']));
@@ -455,7 +455,7 @@ class SiteCatalogTest extends TestCase
 
         $this->assertSame(['quarta-feira, 09/12', 'quinta-feira, 10/12', 'sexta-feira, 11/12'], array_column($this->toolData['datas'], 'dia'));
         $this->assertSame(['15:00', '15:30', '16:00', '20:30'], $this->toolData['datas'][0]['turnos_com_vaga']);
-        $this->assertSame(['17:30'], $this->toolData['datas'][0]['turnos_ainda_nao_liberados']);
+        $this->assertStringNotContainsString('17:30', (string) json_encode($this->toolData));
         $this->assertSame([], $this->toolData['datas'][2]['turnos_com_vaga']);
         $this->assertSame(['15:00'], $this->toolData['datas'][2]['turnos_esgotados']);
     }
@@ -480,6 +480,7 @@ class SiteCatalogTest extends TestCase
         $this->assertSame(['sábado, 12/12'], $this->toolData['datas_pedidas_sem_visitacao']);
         $this->assertSame(['quarta (09/12)', 'quinta (10/12)'], $this->toolData['outras_datas_com_visitacao']);
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/tickets'));
+        $this->assertStringContainsString('quando as vagas desse dia da semana costumam ser liberadas', $this->toolData['como_responder']);
     }
 
     public function test_a_refusal_without_consulting_is_retried_with_the_consultation(): void

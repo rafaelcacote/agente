@@ -14,11 +14,11 @@ class VisitSlotsTest extends TestCase
         $result = json_decode((new VisitSlots)->annotate($this->tickets(), $now, true), true);
 
         $this->assertSame(
-            ['17:00', '17:30', '18:30'],
+            ['17:00', '18:30'],
             array_column($result['horarios'], 'horario'),
         );
         $this->assertSame(
-            ['esgotado', 'nao_liberado', 'disponivel'],
+            ['esgotado', 'disponivel'],
             array_column($result['horarios'], 'situacao'),
         );
         $this->assertSame(3, $result['horarios_encerrados_omitidos']);
@@ -61,12 +61,11 @@ class VisitSlotsTest extends TestCase
             ['horario' => '15:00', 'situacao' => 'em_andamento', 'vagas' => 16, 'minutos_restantes' => 15],
             ['horario' => '15:30', 'situacao' => 'esgotado'],
             ['horario' => '16:00', 'situacao' => 'esgotado'],
-            ['horario' => '17:30', 'situacao' => 'nao_liberado'],
             ['horario' => '19:30', 'situacao' => 'disponivel', 'vagas' => 1],
         ], $result['horarios']);
 
         // Saldo de horário não liberado, de setor que não é visita e a capacidade ficam de fora.
-        foreach (['31', '300', '35', 'vendidos'] as $hidden) {
+        foreach (['17:30', '31', '300', '35', 'vendidos'] as $hidden) {
             $this->assertStringNotContainsString($hidden, (string) json_encode($result['data']));
         }
 
@@ -141,8 +140,8 @@ class VisitSlotsTest extends TestCase
 
         $result = json_decode((new VisitSlots)->attachToEvents((string) $json, fn (): string => $this->tickets(), $now, '2026-12-05'), true);
 
-        $this->assertSame(['17:00', '17:30', '18:30'], array_column($result['data'][0]['horarios'], 'horario'));
-        $this->assertSame(['15:00', '15:30', '16:00', '17:00', '17:30', '18:30'], array_column($result['data'][1]['horarios'], 'horario'));
+        $this->assertSame(['17:00', '18:30'], array_column($result['data'][0]['horarios'], 'horario'));
+        $this->assertSame(['15:00', '15:30', '16:00', '17:00', '18:30'], array_column($result['data'][1]['horarios'], 'horario'));
         $this->assertArrayNotHasKey('hora_inicio', $result['data'][0]);
         $this->assertArrayNotHasKey('estatisticas', $result['data'][0]);
         $this->assertSame(720, $result['data'][0]['totais_do_dia']['capacidade_total']);
@@ -150,7 +149,7 @@ class VisitSlotsTest extends TestCase
         $this->assertStringContainsString('somente os itens de horarios', $result['como_responder_horarios']);
     }
 
-    public function test_the_reply_lists_open_sold_out_and_unreleased_slots(): void
+    public function test_the_reply_lists_open_and_sold_out_slots_but_not_unreleased_ones(): void
     {
         $now = Carbon::parse('2026-12-05 17:10:00', 'America/Manaus');
         $json = json_encode([
@@ -170,7 +169,7 @@ class VisitSlotsTest extends TestCase
         $this->assertStringContainsString("\n- 18:30\n", (string) $reply);
         $this->assertStringNotContainsString('35', (string) $reply);
         $this->assertStringContainsString('Já esgotados: 17:00.', (string) $reply);
-        $this->assertStringContainsString('O horário das 17:30 ainda não foi liberado para reserva.', (string) $reply);
+        $this->assertStringNotContainsString('17:30', (string) $reply);
         $this->assertStringContainsString('Garanta o seu horário: https://www.miranteedileusaloz.com.br', (string) $reply);
         $this->assertStringNotContainsString('15:00', (string) $reply);
         $this->assertStringNotContainsString('16:00', (string) $reply);
@@ -278,7 +277,6 @@ class VisitSlotsTest extends TestCase
             'horarios' => [
                 ['horario' => '15:00', 'situacao' => 'esgotado'],
                 ['horario' => '15:30', 'situacao' => 'esgotado'],
-                ['horario' => '17:30', 'situacao' => 'nao_liberado'],
                 ['horario' => '18:00', 'situacao' => 'esgotado'],
             ],
         ]);
@@ -292,10 +290,24 @@ class VisitSlotsTest extends TestCase
         $reply = (string) (new VisitSlots)->reply((string) json_encode($data), '2026-12-06', 'https://www.miranteedileusaloz.com.br');
 
         $this->assertStringStartsWith('Poxa, não há mais vagas para hoje (06/12)', $reply);
-        $this->assertStringContainsString('o horário das 17:30 ainda não foi liberado para reserva', $reply);
         $this->assertStringContainsString('Que tal escolher outro dia?', $reply);
         $this->assertStringNotContainsString('15:00', $reply);
         $this->assertStringNotContainsString('Garanta o seu horário', $reply);
+    }
+
+    public function test_a_day_with_only_unreleased_slots_has_nothing_open(): void
+    {
+        $now = Carbon::parse('2026-12-05 10:00:00', 'America/Manaus');
+        $events = (string) json_encode(['data' => [['id' => 117, 'nome' => 'Amanhã', 'data_inicio' => '2026-12-06']]]);
+        $tickets = (string) json_encode(['data' => [['nome' => '17:30', 'ingressos' => []]]]);
+
+        $result = (new VisitSlots)->consult($events, fn (): string => $tickets, $now, '2026-12-05', 'amanha', [], null);
+        $day = $result['dados']['datas'][0];
+
+        $this->assertSame([], $day['turnos_com_vaga']);
+        $this->assertSame('Nenhum horário aberto para reserva nesta data.', $day['aviso']);
+        $this->assertStringStartsWith('Não há horário aberto para reserva para domingo, 06/12.', $result['texto']);
+        $this->assertStringNotContainsString('17:30', (string) json_encode($result));
     }
 
     private function tickets(): string
