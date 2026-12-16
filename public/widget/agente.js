@@ -147,6 +147,8 @@
         return (
             '<style>' +
             ':host, * { box-sizing: border-box; }' +
+            // O widget só tem cores claras: sem isto, um site em tema escuro escurece os campos.
+            ':host { color-scheme: light; }' +
             '#agente-root { font-family: "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 14px; line-height: 1.45; color: #16324f; }' +
             '#agente-launcher {' +
             '  position: fixed; bottom: 20px; ' + align +
@@ -206,7 +208,7 @@
             '.agente-card p { margin: 0; font-size: 13px; }' +
             '.agente-card a { color: ' + cfg.primaryColor + '; font-weight: 600; }' +
             '.agente-card label { font-size: 13px; font-weight: 600; }' +
-            '.agente-card textarea { width: 100%; border: 1px solid #b9c6d1; border-radius: 10px; padding: 9px 11px; font: inherit; font-size: 14px; color: inherit; resize: vertical; }' +
+            '.agente-card textarea { width: 100%; border: 1px solid #b9c6d1; border-radius: 10px; padding: 9px 11px; font: inherit; font-size: 14px; color: #16324f; background: #fff; resize: vertical; }' +
             '.agente-card .agente-check { display: flex; gap: 8px; align-items: flex-start; font-weight: 400; }' +
             '.agente-card .agente-check input { margin: 2px 0 0; width: 16px; height: 16px; flex-shrink: 0; }' +
             '.agente-purchase { display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: #f7f9fb; border: 1px solid #d5dee6; border-radius: 10px; padding: 10px 12px; }' +
