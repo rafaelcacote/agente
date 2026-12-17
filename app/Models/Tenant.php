@@ -187,20 +187,72 @@ class Tenant extends Model
         return implode("\n", $this->getAllowedOrigins());
     }
 
+    /**
+     * Grava nas settings os campos opcionais do widget. Campo vazio sai das settings,
+     * e o atributo correspondente some do snippet.
+     *
+     * @param  array<string, mixed>  $settings
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    public static function applyWidgetSettings(array $settings, array $input): array
+    {
+        foreach (['widget_accent_color', 'widget_name', 'widget_teaser'] as $key) {
+            if (! array_key_exists($key, $input)) {
+                continue;
+            }
+
+            $value = is_string($input[$key]) ? trim($input[$key]) : '';
+
+            if ($value === '') {
+                unset($settings[$key]);
+            } else {
+                $settings[$key] = $value;
+            }
+        }
+
+        return $settings;
+    }
+
+    public function widgetCancelEnabled(): bool
+    {
+        return (bool) ($this->settings['widget_cancel_enabled'] ?? false);
+    }
+
     public function buildEmbedSnippet(?string $apiKey = null): string
     {
         $baseUrl = rtrim(config('app.url'), '/');
-        $color = $this->settings['widget_primary_color'] ?? '#206294';
-        $greeting = $this->settings['widget_greeting'] ?? 'Olá! Como posso ajudar?';
+        $settings = is_array($this->settings) ? $this->settings : [];
+        $color = $settings['widget_primary_color'] ?? '#206294';
+        $greeting = ($settings['widget_greeting'] ?? '') ?: 'Olá! Como posso ajudar?';
 
         $lines = [
             '<script',
             '  src="'.$baseUrl.'/widget/agente.js"',
-            '  data-tenant="'.$this->slug.'"',
+            '  data-tenant="'.e($this->slug).'"',
             '  data-position="bottom-right"',
-            '  data-primary-color="'.$color.'"',
-            '  data-greeting="'.e($greeting).'"',
+            '  data-primary-color="'.e($color).'"',
         ];
+
+        if (! empty($settings['widget_accent_color'])) {
+            $lines[] = '  data-accent-color="'.e($settings['widget_accent_color']).'"';
+        }
+
+        $lines[] = '  data-greeting="'.e($greeting).'"';
+
+        if (! empty($settings['widget_name'])) {
+            $lines[] = '  data-name="'.e($settings['widget_name']).'"';
+        }
+
+        if (! empty($settings['widget_teaser'])) {
+            $lines[] = '  data-teaser="'.e($settings['widget_teaser']).'"';
+        }
+
+        if ($this->widgetCancelEnabled()) {
+            $lines[] = '  data-cancelamento="true"';
+            $lines[] = '  data-site-api="/api"';
+            $lines[] = '  data-login-url="/entrar"';
+        }
 
         if ($apiKey !== null && $apiKey !== '') {
             $lines[] = '  data-api-key="'.$apiKey.'"';

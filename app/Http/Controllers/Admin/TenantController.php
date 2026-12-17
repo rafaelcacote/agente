@@ -147,6 +147,16 @@ class TenantController extends Controller
             $settings['widget_greeting'] = $request->input('widget_greeting');
         }
 
+        // only() deixa de fora o campo que não veio, e aí a setting atual fica como está.
+        $settings = Tenant::applyWidgetSettings(
+            $settings,
+            $request->only(['widget_accent_color', 'widget_name', 'widget_teaser']),
+        );
+
+        if ($request->exists('widget_cancel_enabled')) {
+            $settings['widget_cancel_enabled'] = $request->boolean('widget_cancel_enabled');
+        }
+
         if ($request->filled('monthly_token_quota')) {
             $settings['monthly_token_quota'] = (int) $request->input('monthly_token_quota');
         } else {
