@@ -17,9 +17,37 @@ class TenantCatalogRunner
         private ?string $today = null,
     ) {}
 
+    /** Textos para qualquer assunto: quem diz o que cada consulta traz é a descrição da API no cadastro. */
     public static function instructions(): string
     {
+        return 'As ferramentas abaixo consultam os dados deste atendimento na hora. A descrição de cada uma diz o que ela devolve. '
+            .'Quando a resposta depender de um dado que uma delas traz, chame a ferramenta antes de responder e use o retorno dela. Nunca diga que não tem a informação sem consultar a ferramenta que a traz. '
+            .'Esses dados prevalecem sobre o texto do prompt quando houver diferença. Não troque a consulta por um convite para visitar o site. '
+            .'Se nenhuma ferramenta tratar do assunto, responda pelo prompt, sem chamar nenhuma. '
+            .'Se faltar um dado obrigatório para consultar, como um número ou código, pergunte à pessoa; nunca invente. '
+            .'Se a ferramenta devolver erro, diga que não conseguiu consultar agora. Se não houver resultado, diga que não encontrou, sem inventar. '
+            .'Se a pessoa citar um dia, considere só os registros daquele dia e não apresente registro de outra data como se fosse dele.';
+    }
+
+    /** Textos dos sites de agenda (compromissos, vistorias) e de visitação com turnos. */
+    public static function scheduleInstructions(): string
+    {
         return 'As ferramentas abaixo fazem parte da base deste atendimento. Quando a pessoa perguntar sobre eventos, datas, horários, ingressos, estoque, preços, capacidade, notícias, agenda ou compromissos, chame a ferramenta correspondente antes de responder e use o retorno dela. Esses dados prevalecem sobre o texto do prompt quando houver diferença. Não troque essa consulta por um convite para visitar o site. O link do site entra depois, só para a ação, como emitir ingresso ou fazer login. Se a ferramenta devolver erro, diga que não conseguiu consultar agora. Se a pessoa pedir algo de hoje, use somente a data de hoje indicada no prompt. Registro de outro dia não é compromisso de hoje: se não houver registro nessa data, diga que não há compromisso para hoje. Se o retorno trouxer horarios, responda a grade por essa lista e pela situacao de cada turno. Não substitua a lista por um intervalo de abertura e fechamento.';
+    }
+
+    /**
+     * O tenant tem consulta de agenda. Só nesse caso valem as regras de "compromissos de hoje":
+     * em outros assuntos, a data de um registro pode ser entrega, validade ou publicação.
+     */
+    public function hasAgenda(): bool
+    {
+        foreach ($this->apis as $api) {
+            if (preg_match('/agenda|compromisso|vistoria|pericia|audiencia/i', $api['name'].' '.$api['path']) === 1) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function has(string $name): bool

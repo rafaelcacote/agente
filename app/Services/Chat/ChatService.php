@@ -234,7 +234,8 @@ class ChatService
         $now = now()->timezone($timezone);
         $today = SameDayRecords::today();
         $records = new SameDayRecords;
-        $askedToday = $this->asksForToday($messages);
+        $agenda = false;
+        $askedToday = false;
         $sawToday = false;
         $sawOtherDay = false;
         $sawEmpty = false;
@@ -244,14 +245,17 @@ class ChatService
 
         if ($baseUrl !== null && $apis !== []) {
             $runner = new TenantCatalogRunner($baseUrl, $apis, $tenant?->catalogToken(), $today);
-            $instructions = TenantCatalogRunner::instructions();
 
             if (VisitSchedule::supports($runner)) {
                 $schedule = new VisitSchedule($runner);
+                $instructions = TenantCatalogRunner::scheduleInstructions();
                 $tools = [VisitSchedule::definition($today), ...$runner->definitions(VisitSchedule::replacedTools())];
                 $instructions .= ' '.VisitSchedule::instructions();
             } else {
+                $agenda = $runner->hasAgenda();
+                $askedToday = $agenda && $this->asksForToday($messages);
                 $tools = $runner->definitions();
+                $instructions = $agenda ? TenantCatalogRunner::scheduleInstructions() : TenantCatalogRunner::instructions();
             }
         }
 
@@ -260,7 +264,7 @@ class ChatService
             $instructions = trim($instructions.' '.CancelPurchaseAction::instructions());
         }
 
-        $systemPrompt = trim((string) $conversation->system_prompt."\n\n".$this->todayClause($today, $now->format('H:i'), $schedule === null));
+        $systemPrompt = trim((string) $conversation->system_prompt."\n\n".$this->todayClause($today, $now->format('H:i'), $agenda));
 
         if ($tools !== []) {
             $systemPrompt = trim($systemPrompt."\n\n".$instructions);
@@ -271,7 +275,7 @@ class ChatService
         $response = null;
 
         for ($round = 0; $round < 4; $round++) {
-            $choice = $round === 0 && $runner !== null && $tools !== [] && $schedule === null && $this->asksForLiveData($messages) ? 'required' : null;
+            $choice = $round === 0 && $agenda && $this->asksForLiveData($messages) ? 'required' : null;
 
             try {
                 $response = $this->openAI->chat($messages, $systemPrompt, $round < 3 ? $tools : [], $choice);
@@ -381,7 +385,7 @@ class ChatService
         return $response;
     }
 
-    private function todayClause(string $today, string $clock, bool $withAgenda = true): string
+    private function todayClause(string $today, string $clock, bool $withAgenda): string
     {
         $label = SameDayRecords::label($today);
         $weekdays = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
