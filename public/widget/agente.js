@@ -9,9 +9,15 @@
  *     data-primary-color="#206294"
  *     data-accent-color="#D0A830"
  *     data-greeting="Olá! Como posso ajudar?"
+ *     data-name="Assistente Virtual"
+ *     data-teaser="Olá! Sou o assistente virtual. Faça sua pergunta!"
  *     data-api-key="ag_sua_chave_aqui"
  *     async
  *   ></script>
+ *
+ * data-name aparece no cabeçalho do chat. data-teaser é opcional: mostra um balão ao
+ * lado do botão chamando o visitante. Quem fecha o balão ou abre o chat não o vê de
+ * novo por 7 dias.
  *
  * Cancelamento de compra pelo chat (opcional, só em sites com a API da BuySystem):
  *   data-cancelamento="true"   liga o fluxo
@@ -67,10 +73,16 @@
         input: shadow.getElementById('agente-input'),
         sendBtn: shadow.getElementById('agente-send'),
         newChatBtn: shadow.getElementById('agente-new-chat'),
+        teaser: shadow.getElementById('agente-teaser'),
+        teaserClose: shadow.getElementById('agente-teaser-close'),
     };
+
+    var teaserKey = 'agente_teaser_visto_' + config.tenant;
+    var TEASER_PAUSA_MS = 7 * 24 * 60 * 60 * 1000;
 
     bindEvents();
     updateLauncherLabel();
+    scheduleTeaser();
 
     // -------------------------------------------------------------------------
     // Config
@@ -84,6 +96,8 @@
         var accentColor = cssColor(script.getAttribute('data-accent-color'), '#D0A830', false);
         var greeting = script.getAttribute('data-greeting') || 'Olá! Envie uma mensagem para iniciar.';
         var apiKey = script.getAttribute('data-api-key') || '';
+        var name = (script.getAttribute('data-name') || '').trim() || 'Assistente Virtual';
+        var teaser = (script.getAttribute('data-teaser') || '').trim();
 
         if (!apiUrl) {
             try {
@@ -105,6 +119,8 @@
             primaryColor: primaryColor,
             accentColor: accentColor,
             greeting: greeting,
+            name: name,
+            teaser: teaser,
             cancelEnabled: script.getAttribute('data-cancelamento') === 'true',
             siteApi: (script.getAttribute('data-site-api') || '/api').replace(/\/$/, ''),
             loginUrl: script.getAttribute('data-login-url') || '/entrar',
@@ -141,6 +157,7 @@
 
     function buildTemplate(cfg) {
         var align = cfg.position === 'bottom-left' ? 'left: 20px; right: auto;' : 'right: 20px; left: auto;';
+        var teaserAlign = cfg.position === 'bottom-left' ? 'left: 92px; right: auto;' : 'right: 92px; left: auto;';
 
         var chatIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H6l-2 2V4h16v12z"/></svg>';
 
@@ -159,6 +176,23 @@
             '}' +
             '#agente-launcher:hover { transform: scale(1.05); box-shadow: 0 10px 26px rgba(19,63,108,.34); }' +
             '#agente-launcher svg { width: 28px; height: 28px; fill: currentColor; }' +
+            '#agente-teaser {' +
+            '  position: fixed; bottom: 30px; ' + teaserAlign +
+            '  max-width: 260px; background: #fff; color: #1c3348; border-radius: 16px;' +
+            '  border: 1px solid #e4ebf1; box-shadow: 0 10px 28px rgba(19,63,108,.2);' +
+            '  padding: 12px 34px 12px 14px; z-index: 2147483000; cursor: pointer;' +
+            '  font-size: 13px; line-height: 1.45; display: none;' +
+            '}' +
+            '#agente-teaser.show { display: block; animation: agente-teaser-in .35s ease-out; }' +
+            '#agente-teaser strong { display: block; font-size: 14px; color: ' + cfg.primaryColor + '; margin-bottom: 2px; }' +
+            '#agente-teaser-close {' +
+            '  position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; border-radius: 999px;' +
+            '  border: none; background: transparent; color: #7d8c9a; cursor: pointer; font-size: 16px; line-height: 1;' +
+            '}' +
+            '#agente-teaser-close:hover { background: #f3f5f7; color: #1c3348; }' +
+            '#agente-teaser:focus-visible, #agente-teaser-close:focus-visible { outline: 2px solid ' + cfg.primaryColor + '; outline-offset: 2px; }' +
+            '@keyframes agente-teaser-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }' +
+            '@media (prefers-reduced-motion: reduce) { #agente-teaser.show { animation: none; } }' +
             '#agente-panel {' +
             '  position: fixed; bottom: 96px; ' + align +
             '  width: 380px; max-width: calc(100vw - 40px); height: 540px; max-height: calc(100vh - 130px);' +
@@ -234,15 +268,22 @@
             '@media (max-width: 480px) {' +
             '  #agente-panel { width: calc(100vw - 24px); bottom: 88px; left: 12px !important; right: 12px !important; height: 70vh; border-radius: 18px; }' +
             '  #agente-launcher { bottom: 16px; right: 16px !important; left: auto !important; }' +
+            '  #agente-teaser { bottom: 22px; right: 86px !important; left: 12px !important; max-width: none; margin-left: auto; width: fit-content; }' +
             '}' +
             '</style>' +
             '<div id="agente-root">' +
             '  <button id="agente-launcher" type="button" aria-label="Abrir chat" title="Abrir chat">' +
             chatIcon +
             '  </button>' +
+            (cfg.teaser
+                ? '  <div id="agente-teaser" role="button" tabindex="0" aria-label="Abrir chat: ' + escapeHtml(cfg.teaser) + '">' +
+                  '    <strong>' + escapeHtml(cfg.name) + '</strong>' + escapeHtml(cfg.teaser) +
+                  '    <button id="agente-teaser-close" type="button" aria-label="Fechar aviso" title="Fechar">×</button>' +
+                  '  </div>'
+                : '') +
             '  <div id="agente-panel" role="dialog" aria-label="Chat com assistente">' +
             '    <div id="agente-header">' +
-            '      <div><h2>Assistente Virtual</h2><p>Estamos online</p></div>' +
+            '      <div><h2>' + escapeHtml(cfg.name) + '</h2><p>Estamos online</p></div>' +
             '      <div id="agente-header-actions">' +
             '        <button id="agente-new-chat" type="button" title="Nova conversa" aria-label="Nova conversa">↺</button>' +
             '        <button id="agente-close" type="button" title="Fechar" aria-label="Fechar">×</button>' +
@@ -281,12 +322,54 @@
         });
 
         els.input.addEventListener('input', resizeInput);
+
+        if (els.teaser) {
+            els.teaser.addEventListener('click', function () {
+                if (!isOpen) togglePanel();
+            });
+            els.teaser.addEventListener('keydown', function (e) {
+                if ((e.key === 'Enter' || e.key === ' ') && e.target === els.teaser) {
+                    e.preventDefault();
+                    if (!isOpen) togglePanel();
+                }
+            });
+            els.teaserClose.addEventListener('click', function (e) {
+                e.stopPropagation();
+                dismissTeaser();
+            });
+        }
+    }
+
+    // O balão aparece alguns segundos depois de a página carregar, para não competir com o site.
+    function scheduleTeaser() {
+        if (!els.teaser) return;
+
+        var vistoEm = 0;
+        try {
+            vistoEm = parseInt(localStorage.getItem(teaserKey) || '0', 10) || 0;
+        } catch (e) {}
+
+        if (Date.now() - vistoEm < TEASER_PAUSA_MS) return;
+
+        setTimeout(function () {
+            if (!isOpen) els.teaser.classList.add('show');
+        }, 2500);
+    }
+
+    function dismissTeaser() {
+        if (!els.teaser) return;
+        els.teaser.classList.remove('show');
+        try {
+            localStorage.setItem(teaserKey, String(Date.now()));
+        } catch (e) {}
     }
 
     function togglePanel() {
         isOpen = !isOpen;
         els.panel.classList.toggle('open', isOpen);
         updateLauncherLabel();
+
+        if (isOpen) dismissTeaser();
 
         if (isOpen && !historyLoaded) {
             loadHistoryIfNeeded();

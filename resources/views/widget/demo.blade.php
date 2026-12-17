@@ -140,6 +140,8 @@
   data-primary-color="#206294"
   data-accent-color="#D0A830"
   data-greeting="Olá! Como posso ajudar você hoje?"
+  data-name="Assistente Virtual"
+  data-teaser="Olá! Faça qualquer pergunta que eu te ajudo."
   data-api-key="sua-api-key"
   async
 &gt;&lt;/script&gt;</code></pre>
@@ -154,6 +156,8 @@
             <li><code>data-primary-color</code> — azul do cabeçalho e das mensagens do visitante</li>
             <li><code>data-accent-color</code> — amarelo do botão flutuante e do Enviar</li>
             <li><code>data-greeting</code> — mensagem exibida quando não há mensagens</li>
+            <li><code>data-name</code> — nome do assistente no cabeçalho e no balão (padrão: Assistente Virtual)</li>
+            <li><code>data-teaser</code> — texto do balão ao lado do botão (opcional; some por 7 dias quando o visitante fecha o balão ou abre o chat)</li>
             <li><code>data-api-key</code> — chave pública do tenant (obrigatória quando configurada)</li>
         </ul>
         <div class="hint">
@@ -169,6 +173,8 @@
     data-primary-color="#206294"
     data-accent-color="#D0A830"
     data-greeting="Olá! Como posso ajudar você hoje?"
+    data-name="Assistente Virtual"
+    data-teaser="Olá! Faça qualquer pergunta que eu te ajudo."
     @if($apiKey) data-api-key="{{ $apiKey }}" @endif
     async
 ></script>
