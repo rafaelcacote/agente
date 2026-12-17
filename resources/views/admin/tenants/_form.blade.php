@@ -60,3 +60,35 @@
         @error('widget_greeting')<div class="error">{{ $message }}</div>@enderror
     </div>
 </div>
+
+<div class="form-row">
+    <div class="form-group">
+        <label for="widget_accent_color">Cor de destaque</label>
+        <input type="text" id="widget_accent_color" name="widget_accent_color" value="{{ old('widget_accent_color', $tenant->settings['widget_accent_color'] ?? '') }}" placeholder="#D0A830">
+        <div class="hint">Cor do botão flutuante e do Enviar. Vazio usa o amarelo padrão.</div>
+        @error('widget_accent_color')<div class="error">{{ $message }}</div>@enderror
+    </div>
+    <div class="form-group">
+        <label for="widget_name">Nome do assistente</label>
+        <input type="text" id="widget_name" name="widget_name" maxlength="60" value="{{ old('widget_name', $tenant->settings['widget_name'] ?? '') }}" placeholder="Assistente Virtual">
+        <div class="hint">Aparece no cabeçalho do chat e no balão.</div>
+        @error('widget_name')<div class="error">{{ $message }}</div>@enderror
+    </div>
+</div>
+
+<div class="form-group">
+    <label for="widget_teaser">Texto do balão</label>
+    <input type="text" id="widget_teaser" name="widget_teaser" maxlength="200" value="{{ old('widget_teaser', $tenant->settings['widget_teaser'] ?? '') }}" placeholder="Olá! Faça qualquer pergunta que eu te ajudo.">
+    <div class="hint">Balão ao lado do botão do chat. Vazio não mostra balão. Some por 7 dias quando o visitante o fecha ou abre o chat.</div>
+    @error('widget_teaser')<div class="error">{{ $message }}</div>@enderror
+</div>
+
+<div class="form-group">
+    <input type="hidden" name="widget_cancel_enabled" value="0">
+    <label style="display:flex;align-items:center;gap:.5rem;font-weight:normal">
+        <input type="checkbox" name="widget_cancel_enabled" value="1" @checked(old('widget_cancel_enabled', $tenant->settings['widget_cancel_enabled'] ?? false))>
+        Cancelamento de compra pelo chat
+    </label>
+    <div class="hint">Só para sites com a API da BuySystem. Acrescenta ao snippet <code>data-cancelamento</code>, <code>data-site-api="/api"</code> e <code>data-login-url="/entrar"</code>; ajuste os dois caminhos se o site usar outros.</div>
+    @error('widget_cancel_enabled')<div class="error">{{ $message }}</div>@enderror
+</div>

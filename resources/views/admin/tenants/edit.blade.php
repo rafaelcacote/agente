@@ -87,6 +87,13 @@
     </p>
     <pre class="snippet" id="embed-snippet">{{ $newApiKey ? $tenant->buildEmbedSnippet($newApiKey) : $embedSnippet }}</pre>
     <button type="button" class="btn btn-secondary btn-sm" style="margin-top:.75rem" onclick="navigator.clipboard.writeText(document.getElementById('embed-snippet').textContent)">Copiar snippet</button>
+    <p style="font-size:.85rem;color:#64748b;margin-top:.75rem">
+        O snippet sai dos campos do widget acima: cor de destaque, nome do assistente e texto do balão só entram quando preenchidos.
+        @unless($tenant->widgetCancelEnabled())
+            O cancelamento de compra pelo chat está desligado; marque a opção no formulário para incluir os atributos dele.
+        @endunless
+        Ao mudar um desses campos, cole o snippet novo no site.
+    </p>
 </div>
 
 @if(!$tenant->conversations()->exists())

@@ -33,6 +33,9 @@ class HomeController extends Controller
             'allowed_origins' => ['nullable', 'string', 'max:5000'],
             'widget_primary_color' => ['nullable', 'string', 'max:20', 'regex:/^#[0-9A-Fa-f]{3,8}$/'],
             'widget_greeting' => ['nullable', 'string', 'max:500'],
+            'widget_accent_color' => ['nullable', 'string', 'max:20', 'regex:/^#[0-9A-Fa-f]{3,8}$/'],
+            'widget_name' => ['nullable', 'string', 'max:60'],
+            'widget_teaser' => ['nullable', 'string', 'max:200'],
         ]);
 
         $settings = is_array($tenant->settings) ? $tenant->settings : [];
@@ -40,6 +43,7 @@ class HomeController extends Controller
         $color = $data['widget_primary_color'] ?? '';
         $settings['widget_primary_color'] = $color !== '' ? $color : ($settings['widget_primary_color'] ?? '#206294');
         $settings['widget_greeting'] = $data['widget_greeting'] ?? ($settings['widget_greeting'] ?? '');
+        $settings = Tenant::applyWidgetSettings($settings, $data);
 
         $tenant->update([
             'system_prompt' => $data['system_prompt'] ?? null,
